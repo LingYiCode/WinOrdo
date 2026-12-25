@@ -1,0 +1,134 @@
+WinOrdo · 时序   0.2.4 预览版
+Windows 10 / 11 x64
+
+开始使用
+
+  将压缩包完整解压到可写的本地目录，双击 WinOrdo.exe。
+  无需安装。建议先使用普通权限。此预览版尚未签名。
+
+  查应用服务时，把桌面应用图标拖进窗口，松开即可。
+  也可以直接把快捷方式或程序文件拖到 WinOrdo.exe 上。
+  在首次引导中查询成功会跳过引导，按 F1 可重看。
+
+  首次引导可选语言、主题、列表密度和页面动效。默认跟随系统。
+  第二步点选卡顿、黑窗或服务影响，完成后直接进入对应页面。
+  也可用数字键 1、2、3 选择，再按一次取消。跳过会回到原界面。
+  如果 Windows 关闭了动画，可在引导第一步或右上角的“设置”
+  选择“页面动效 → 流畅动画”。按 F1 可以随时重看引导。
+
+  Ctrl+K 快速跳转，Ctrl+F 搜索当前页面，F5 刷新清单。
+  Ctrl+1 至 Ctrl+8 按顶部顺序切页。Alt+左方向键返回上一步。
+  Ctrl+O 选择应用查服务，Ctrl+N 打开新任务表单，Ctrl+逗号打开设置。
+
+设置
+
+  左侧选分类，右侧调整当前选项。按上下方向键切换分类。
+  Ctrl+K 输入“页面动效”或“刷新间隔”，按 Enter 直接打开。
+  在“页面动效”按左右方向键选择模式，按 Enter 切换示例列表。
+  跟随系统时，切回应用会重新检查 Windows 的动画效果。
+  选择“减少动效”会直接显示切换结果。
+
+  在“列表刷新”选择手动、15 秒、30 秒、1 分钟或 2 分钟。
+  更改间隔后立即计时。按 F5 或点“立即刷新”随时读取清单。
+  完成后开始新一轮，手动模式会取消定时刷新。最小化或打开引导、
+  快速跳转和对话框时暂缓，返回后最多补一次。服务用量约每 3 秒
+  独立采样。偏好自动保存，写入失败会保留原选项。
+  活动历史和系统优化刷新后会尽量保留阅读位置和选中行。
+  若选中项消失或不再唯一，请重新选中一行再按 Enter。
+
+从遇到的问题开始
+
+  这个应用有哪些服务
+  一次拖入一个本地桌面快捷方式（.lnk）或应用程序（.exe）。
+  上方显示应用进程，下方列出关联服务，包括已停止和已禁用的服务。
+  一个结果会直接展开，多个结果可点表格行查看。按 F5 更新。
+  服务可能使用另一个程序。除了直接匹配文件路径，也会按产品、
+  安装目录和名称推测关联。权限不足或名称无关时可能漏掉服务。
+  部分应用无需服务就能在后台运行。查询不会启动应用或更改服务。
+  如果拖放受限，按 Ctrl+O 选择应用，或粘贴本机程序路径并回车。
+  单独的 .ico 图片、网址和没有本地程序路径的图标无法识别。
+
+  软件关了又自己启动
+  有计划任务或任务日志时，点击相应标签可核对引用路径。
+  用上下键浏览，点击或按 Enter 查看详情。仅配置无法证明启动原因。
+  启动文件夹、注册表启动项、参数和脚本内部不在检查范围内。
+
+  黑窗一闪而过
+  按 Ctrl+K 输入“黑窗”，回车。先查看最近 5 分钟、15 分钟或
+  1 小时的后台活动。只有运行时间无法证明哪个程序弹了窗。
+  想等它再次出现，可点“捕捉 5 分钟”，再回到平常的操作。
+  仅在手动开启期间观察短暂的顶层窗口，不读取窗口标题或屏幕。
+  查到终端宿主也可能无法查明发起程序。捕捉记录只保存在内存，
+  随时可以停止、清空，关闭程序后丢弃。
+
+  电脑刚才卡了一下
+  在概览或资源表切换 CPU 和内存。点击曲线定位一个时刻，
+  或按住鼠标拖选一个时段。可拖动两端，也可用 Shift+左右键调整。
+  区间均值只计算有效读数。进程身份或服务组合变化时会分行。
+  选中一行查看对应宿主的峰值。点“同一时段的活动”核对日志。
+  单点会前后各查 5 秒，还可向两侧各延长 30 秒。时间重合仅是线索。
+  点“返回实时”继续观察。Ctrl+K 输入“卡顿”可直达资源表。
+  这里只统计服务宿主，多个服务共享进程时显示进程合计。
+  每约 3 秒采样，未运行期间和采样间隙的活动可能无法追溯。
+
+  停掉服务会影响谁
+  在服务管理里选中服务，点“查看依赖 → 影响范围”。
+  点服务节点右侧连线上的圆形 + 展开，点 − 收起。也可以
+  先选中节点，再按 Ctrl+/。收起会保留子分支的展开状态和页码。
+  大分支可在图中分页。根节点在右上角翻页，选中的下级节点
+  在右下角翻页。需要重新居中时，点击“适应画布”。
+  选择“查找关联”，输入另一个服务名查看连接路径。
+  影响范围里点“运行中”可查正在运行的直接和间接关联项。
+  所需服务里点“待核查”查看异常线索。按需启动的服务可能正常停止。
+  箭头始终指向所需服务。未展开的分支和其他页也会参与查找。
+  权限、依赖组等因素会限制结果。查看图形不会停止任何服务。
+
+修改前请核对
+
+  勾选一项或多项后，先在预览中核对命令、账户、影响和跳过项。
+  按 Esc 可以退出预览。只有点“确认执行”才向 Windows 提交。
+  系统优化页提供排查建议，不会自动清理或禁用服务和任务。
+
+  批量操作可能部分成功。进入“配置快照”逐项查看结果，
+  选择单项或一批成功记录，点“预览恢复”后再次确认。
+  服务只恢复启动类型，任务恢复定义和启用状态。已经运行的命令、
+  进程状态、任务历史和权限无法完整回退。仅导入可信文件。
+
+本地数据
+
+  偏好和历史保存在程序旁的 winordo-data 目录。升级时请保留
+  该目录。配置和备份可能含明文路径、账户与参数，请妥善保管。
+  不要在分享程序时附带自己的数据。运行期间无需联网。
+
+  此版本在 Windows 10 x64 上完成只读集成和界面测试。
+  Windows 11 与真实系统写入、恢复仍需在隔离环境验证。
+  建议先在测试环境中使用修改功能。
+
+WinOrdo is a portable, unsigned preview. Choose English on first launch
+or open Settings at the top right. F1 replays the tour.
+Use Up or Down in Settings to change categories. Ctrl+K can find
+"Page motion" or "Refresh interval". Use Left or Right to choose an option.
+Press Enter to switch the sample page or to refresh the current lists.
+The default interval is Manual. The 15 s, 30 s, 1 min and 2 min timers
+restart on a change or when a read finishes. F5 refreshes on demand.
+Service usage is sampled separately every three seconds.
+Choose Smooth or Reduced motion on the welcome page. Toggle a branch
+with the round + or - beside its node, or select it and press Ctrl+/.
+Use the lower page controls to browse the selected branch in place.
+Step 2 offers three optional starting points. Press 1, 2 or 3 to select one.
+Try Ctrl+K and search for “pop-up”, “high CPU” or “keeps restarting”.
+Drop a desktop shortcut (.lnk) or program (.exe) into the window or
+onto WinOrdo.exe. Ctrl+O also lets you select an app. A successful drop
+during the first tour skips it. The app and its services appear separately.
+Stopped and disabled services are included. Press F5 to refresh.
+Product, folder and name matches are suggestions. The service list may
+be incomplete. An app can run without a Windows service.
+This never runs the file. A configuration match alone cannot explain a run.
+Drag on the CPU or memory chart to review an interval. Adjust either end
+and open Events in range to compare log records with the selected times.
+Tracing is opt-in. Short-lived window observations stay in memory.
+Review changes before applying. Backups contain plaintext configuration.
+Test changes in an isolated environment first.
+WinOrdo is licensed under AGPL-3.0-only. See LICENSE for the full text.
+Source code is available at https://github.com/LingYiCode/WinOrdo
+See the notices directory for third-party licenses.

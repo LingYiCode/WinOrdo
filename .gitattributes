@@ -1,0 +1,6 @@
+# Keep source diffs identical across Git for Windows and WSL.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary
+*.mp4 binary

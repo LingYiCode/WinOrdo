@@ -1,0 +1,583 @@
+//! An isolated, read-only navigator. It never sends commands to the OS.
+use super::*;
+use gpui::{Context, WeakEntity, uniform_list};
+use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar};
+use winordo::interaction::{QuickSearch, Symptom, move_selection};
+
+use std::{ops::Range, sync::Arc};
+
+const PAGE_COUNT: usize = NAV.len() + 4;
+
+fn suggestion(problem: Symptom, en: bool) -> (Page, &'static str) {
+    let (page, zh, english) = match problem {
+        Symptom::Popup => (
+            Page::Trace,
+            "回看最近活动，或捕捉下一次闪窗",
+            "Check recent activity or trace the next pop-up",
+        ),
+        Symptom::Slowdown => (
+            Page::Hosts,
+            "查看 CPU、内存和同一进程里的服务",
+            "Check CPU, memory and services sharing a process",
+        ),
+        Symptom::Impact => (
+            Page::Graph,
+            "查看停止服务可能影响的其他服务",
+            "See which services depend on this one",
+        ),
+        Symptom::Relaunch => (
+            Page::Sources,
+            "拖入桌面图标，查看相关服务和计划任务",
+            "Drop an app icon to see related services and tasks",
+        ),
+        Symptom::Startup => (
+            Page::Optimizer,
+            "检查第三方自启动服务",
+            "Review third-party services that start automatically",
+        ),
+        Symptom::Failure => (Page::Timeline, "查看执行失败记录", "Review failed runs"),
+    };
+    (page, if en { english } else { zh })
+}
+
+enum Entry {
+    Page(Page),
+    Setting(preferences::Section),
+    Service { display: String, name: String },
+    Task(String),
+}
+
+impl Entry {
+    fn labels(&self, en: bool) -> (&str, &str) {
+        match self {
+            Self::Page(p) => (p.label(en), p.label(!en)),
+            Self::Setting(section) => (section.label(en), section.alias(en)),
+            Self::Service { display, name } => (display, name),
+            Self::Task(path) => (path.rsplit('\\').next().unwrap_or(path), path),
+        }
+    }
+}
+
+/// A cheap shared handle to a read-only inventory assembled away from the UI.
+/// Keep just one copy of the labels, never task XML or service commands.
+#[derive(Clone)]
+pub(super) struct Catalog(Arc<[Entry]>);
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self::new(&Inventory::default())
+    }
+}
+impl Catalog {
+    pub(super) fn new(data: &Inventory) -> Self {
+        let pages = NAV
+            .into_iter()
+            .chain([Page::Trace, Page::Hosts, Page::Sources, Page::Settings])
+            .map(Entry::Page);
+        let services = data.services.iter().map(|s| Entry::Service {
+            display: s.display.clone(),
+            name: s.name.clone(),
+        });
+        let tasks = data.tasks.iter().map(|t| Entry::Task(t.path.clone()));
+        // Empty queries keep showing only the main pages, as before.
+        let settings = preferences::Section::ALL.into_iter().map(Entry::Setting);
+        Self(pages.chain(settings).chain(services).chain(tasks).collect())
+    }
+}
+
+#[derive(Default)]
+struct Hit {
+    index: usize,
+    problem: Option<Symptom>,
+    title: Vec<Range<usize>>,
+    alias: Vec<Range<usize>>,
+}
+
+pub(super) struct Palette {
+    parent: WeakEntity<Shell>,
+    input: Entity<InputState>,
+    search: QuickSearch,
+    catalog: Catalog,
+    loading: bool,
+    hits: Vec<Hit>,
+    cursor: usize,
+    scroll: UniformListScrollHandle,
+    en: bool,
+    c: Colors,
+}
+
+impl Shell {
+    pub(super) fn search_problem(&self) -> Option<Symptom> {
+        if winordo::launch::lookup_input(&self.query).is_some() {
+            Some(Symptom::Relaunch)
+        } else {
+            Symptom::recognize(&self.query)
+        }
+    }
+
+    pub(super) fn investigate_search(&mut self, problem: Symptom, w: &mut Window, cx: &mut Cx) {
+        if problem == Symptom::Relaunch && winordo::launch::lookup_input(&self.query).is_some() {
+            let query = self.search.read(cx).value().to_string();
+            self.lookup_program(&query, w, cx);
+        } else {
+            self.investigate(problem, w, cx);
+        }
+    }
+
+    pub(super) fn investigate(&mut self, problem: Symptom, w: &mut Window, cx: &mut Cx) {
+        if problem == Symptom::Impact {
+            self.show_impact(w, cx);
+            return;
+        }
+        self.navigate(suggestion(problem, self.en()).0, w, cx);
+        match problem {
+            Symptom::Startup => self.filter.state = 5,
+            Symptom::Failure => self.filter.state = 1,
+            _ => return,
+        }
+        self.rebuild(true);
+    }
+
+    pub(super) fn investigation_card(&self, problem: Symptom, cx: &Cx) -> Div {
+        let (page, hint) = suggestion(problem, self.en());
+        let c = self.c;
+        stack()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                line()
+                    .size(px(52.))
+                    .justify_center()
+                    .rounded(px(15.))
+                    .bg(c.tint)
+                    .child(page.fluent(true, 26., c.accent)),
+            )
+            .child(strong(hint, 18., c.text))
+            .child(text(
+                self.t(
+                    "没有匹配的服务或任务，可以从这里开始排查。",
+                    "No matching services or tasks. Try this view to investigate.",
+                ),
+                14.,
+                c.muted,
+            ))
+            .child(
+                line()
+                    .mt_2()
+                    .gap_2()
+                    .child(self.button(
+                        "open-investigation",
+                        page.label(self.en()),
+                        Some(I::ArrowUpRight),
+                        Tone::Primary,
+                        cx,
+                        move |s, w, cx| s.investigate_search(problem, w, cx),
+                    ))
+                    .child(Kbd::label("Enter")),
+            )
+    }
+
+    pub(super) fn search_suggestion(&self, cx: &Cx) -> Option<impl IntoElement + use<>> {
+        let problem = Symptom::recognize(&self.query)?;
+        let (page, hint) = suggestion(problem, self.en());
+        Some(self.button(
+            "search-suggestion",
+            format!("{}  ·  {hint}", page.label(self.en())),
+            Some(I::ArrowUpRight),
+            Tone::Selected,
+            cx,
+            move |s, w, cx| s.investigate(problem, w, cx),
+        ))
+    }
+
+    pub(super) fn open_quick(&mut self, w: &mut Window, cx: &mut Cx) {
+        if self.busy || self.dialog.is_some() || self.guide.is_some() || self.quick.is_some() {
+            return;
+        }
+        let en = self.en();
+        let c = self.c;
+        let catalog = self.index.catalog.clone();
+        let loading = self.loading;
+        let parent = cx.weak_entity();
+        self.quick = Some(cx.new(move |cx: &mut Context<Palette>| {
+            let input = cx.new(|cx| InputState::new(w, cx));
+            input.update(cx, |input, cx| {
+                input.set_placeholder(
+                    if en {
+                        "Page, service, task, program.exe or symptom…"
+                    } else {
+                        "搜页面、服务、任务、程序名，或输入「黑窗」「关了又开」…"
+                    },
+                    w,
+                    cx,
+                );
+                input.focus(w, cx);
+            });
+            cx.subscribe(&input, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.filter(cx);
+                }
+            })
+            .detach();
+            Palette {
+                parent,
+                input,
+                search: QuickSearch::default(),
+                catalog,
+                loading,
+                hits: (0..PAGE_COUNT)
+                    .map(|index| Hit {
+                        index,
+                        ..Default::default()
+                    })
+                    .collect(),
+                cursor: 0,
+                scroll: UniformListScrollHandle::new(),
+                en,
+                c,
+            }
+        }));
+        cx.notify();
+    }
+}
+
+impl Palette {
+    pub(super) fn reload(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
+        self.catalog = catalog;
+        self.loading = false;
+        self.filter(cx);
+    }
+
+    fn filter(&mut self, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value();
+        let limit = if query.trim().is_empty() {
+            PAGE_COUNT
+        } else {
+            48
+        };
+        let ranked = self.search.rank(
+            self.catalog.0.iter().map(|e| e.labels(self.en)),
+            &query,
+            limit,
+        );
+        self.hits = ranked
+            .into_iter()
+            .map(|index| {
+                let (title, alias) = self.catalog.0[index].labels(self.en);
+                Hit {
+                    index,
+                    problem: None,
+                    title: self.search.highlights(title),
+                    alias: self.search.highlights(alias),
+                }
+            })
+            .collect();
+        if winordo::launch::lookup_input(&query).is_some() {
+            if let Some(index) = self
+                .catalog
+                .0
+                .iter()
+                .position(|item| matches!(item, Entry::Page(Page::Sources)))
+            {
+                self.hits.retain(|hit| hit.index != index);
+                self.hits.insert(
+                    0,
+                    Hit {
+                        index,
+                        ..Hit::default()
+                    },
+                );
+                self.hits.truncate(limit);
+            }
+        } else if let Some(problem) = Symptom::recognize(&query) {
+            let (page, _) = suggestion(problem, self.en);
+            let index = self
+                .catalog
+                .0
+                .iter()
+                .position(|item| matches!(item, Entry::Page(p) if *p == page));
+            if let Some(index) = index {
+                self.hits.retain(|hit| hit.index != index);
+                // Keep exact names ahead of suggestions, including real
+                // services or tasks with names like "CPU" or "startup".
+                let after = self
+                    .hits
+                    .iter()
+                    .take_while(|h| {
+                        let (title, alias) = self.catalog.0[h.index].labels(self.en);
+                        title.eq_ignore_ascii_case(query.trim())
+                            || alias.eq_ignore_ascii_case(query.trim())
+                    })
+                    .count();
+                self.hits.insert(
+                    after,
+                    Hit {
+                        index,
+                        problem: Some(problem),
+                        ..Hit::default()
+                    },
+                );
+                self.hits.truncate(limit);
+            }
+        }
+        self.cursor = 0;
+        self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    fn finish(&mut self, ix: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        let selected = ix.and_then(|i| self.hits.get(i));
+        let destination = selected.map(|hit| &self.catalog.0[hit.index]);
+        let query = self.input.read(cx).value();
+        if ix.is_some() && destination.is_none() {
+            return;
+        }
+        let _ = self.parent.update(cx, |shell, cx| {
+            shell.quick = None;
+            shell.focus.focus(w, cx);
+            match destination {
+                Some(Entry::Page(_)) if let Some(problem) = selected.and_then(|h| h.problem) => {
+                    shell.investigate(problem, w, cx)
+                }
+                Some(Entry::Page(Page::Sources))
+                    if winordo::launch::lookup_input(&query).is_some() =>
+                {
+                    shell.lookup_program(&query, w, cx);
+                }
+                Some(Entry::Page(p)) => shell.navigate(*p, w, cx),
+                Some(Entry::Setting(section)) => shell.open_setting(*section, w, cx),
+                Some(Entry::Service { name, .. }) => {
+                    shell.jump(Target::Service(name.clone()), w, cx)
+                }
+                Some(Entry::Task(path)) => shell.jump(Target::Task(path.clone()), w, cx),
+                None => {}
+            }
+            cx.notify();
+        });
+    }
+
+    fn key(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        match e.keystroke.key.as_str() {
+            "escape" => self.finish(None, w, cx),
+            "k" if e.keystroke.modifiers.control => self.finish(None, w, cx),
+            "enter" => self.finish(Some(self.cursor), w, cx),
+            "down" | "up" | "tab" | "pageup" | "pagedown" => {
+                let by = match e.keystroke.key.as_str() {
+                    "up" => -1,
+                    "tab" if e.keystroke.modifiers.shift => -1,
+                    "pageup" => -7,
+                    "pagedown" => 7,
+                    _ => 1,
+                };
+                self.cursor = move_selection(self.cursor, self.hits.len(), by);
+                self.scroll
+                    .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+            }
+            _ => return,
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn row(&self, ix: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let c = self.c;
+        let active = ix == self.cursor;
+        let hit = &self.hits[ix];
+        let entry = &self.catalog.0[hit.index];
+        let (page, detail) = match entry {
+            Entry::Page(p) => (*p, false),
+            Entry::Setting(_) => (Page::Settings, true),
+            Entry::Service { .. } => (Page::Services, true),
+            Entry::Task(_) => (Page::Tasks, true),
+        };
+        let (title, alias) = entry.labels(self.en);
+        let alias = hit.problem.map_or(alias, |p| suggestion(p, self.en).1);
+        let marked = |value: &str, ranges: &[Range<usize>], font: f32, color| {
+            let highlight = gpui::HighlightStyle {
+                color: Some(c.accent),
+                font_weight: Some(gpui::FontWeight::BOLD),
+                ..Default::default()
+            };
+            div()
+                .text_size(px(font))
+                .line_height(px(font + 6.))
+                .text_color(color)
+                .truncate()
+                .child(
+                    gpui::StyledText::new(value.to_owned())
+                        .with_highlights(ranges.iter().cloned().map(|r| (r, highlight))),
+                )
+        };
+        line()
+            .id(("jump", ix))
+            .h(px(45.))
+            .w_full()
+            .px_3()
+            .gap_3()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(active, |el| el.bg(c.tint))
+            .when(!active, |el| el.hover(move |s| s.bg(c.hover)))
+            .child(page.fluent(active, 19., if active { c.accent } else { c.muted }))
+            .child(
+                stack()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(marked(title, &hit.title, 14., c.text))
+                    .when(
+                        (detail || hit.problem.is_some() || !hit.alias.is_empty())
+                            && title != alias,
+                        |s| s.child(marked(alias, &hit.alias, 11., c.muted)),
+                    ),
+            )
+            .when(detail, |s| s.child(text(page.label(self.en), 12., c.muted)))
+            .when(
+                !detail && hit.problem.is_none() && page.tab_page() == page,
+                |s| s.child(Kbd::label(page.shortcut())),
+            )
+            .child(icon(
+                I::CornerDownLeft,
+                14.,
+                if active { c.accent } else { c.subtle.alpha(0.) },
+            ))
+            .on_click(cx.listener(move |v, _, w, cx| {
+                cx.stop_propagation();
+                v.finish(Some(ix), w, cx)
+            }))
+    }
+}
+
+impl Render for Palette {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = self.c;
+        let empty = self.hits.is_empty();
+        let waiting = match (self.en, self.loading && empty) {
+            (true, true) => "Loading services and tasks…",
+            (false, true) => "正在读取服务与任务…",
+            (true, false) => "No matches. Try a shorter name.",
+            (false, false) => "没有匹配项，试试更短的名称。",
+        };
+        let height = (self.hits.len().max(2) as f32 * 45.)
+            .min(405.)
+            .min(f32::from(w.viewport_size().height) * 0.58);
+        let input = line()
+            .h(px(59.))
+            .gap_2()
+            .px_4()
+            .border_b_1()
+            .border_color(c.line)
+            .child(icon(I::Search, 19., c.accent))
+            .child(Input::new(&self.input).appearance(false).cleanable(true))
+            .child(Kbd::label("Esc"));
+        let panel = stack()
+            .id("jump-card")
+            .w(px(575.))
+            .max_w(gpui::relative(0.92))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.line)
+            .rounded(px(15.))
+            .shadow_xl()
+            .overflow_hidden()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(input)
+            .child(
+                stack()
+                    .m_2()
+                    .h(px(height))
+                    .relative()
+                    .when(empty, |v| {
+                        v.justify_center()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(I::Search, 20., c.subtle))
+                            .child(text(waiting, 13., c.muted))
+                    })
+                    .when(!empty, |el| {
+                        el.child(
+                            uniform_list(
+                                "jump-results",
+                                self.hits.len(),
+                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                    range.map(|i| this.row(i, cx)).collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(&self.scroll)
+                            .size_full(),
+                        )
+                        .child(Scrollbar::vertical(&self.scroll).viewport_from_layout())
+                    }),
+            )
+            .child(
+                line()
+                    .h(px(41.))
+                    .rounded_b(px(14.))
+                    .px_4()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(c.line)
+                    .bg(c.bg)
+                    .child(Kbd::label("↑ ↓"))
+                    .child(text(if self.en { "Select" } else { "选择" }, 12., c.muted))
+                    .child(Kbd::label("Enter"))
+                    .child(text(if self.en { "Open" } else { "打开" }, 12., c.muted))
+                    .child(spacer())
+                    .child(text(
+                        if self.en {
+                            "Quick jump"
+                        } else {
+                            "快速跳转"
+                        },
+                        12.,
+                        c.subtle,
+                    )),
+            );
+        stack()
+            .id("jump-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .pt(px((f32::from(w.viewport_size().height) * 0.13).min(105.)))
+            .bg(gpui::rgba(0x08162c57))
+            .on_click(cx.listener(|this, _, w, cx| this.finish(None, w, cx)))
+            .capture_key_down(cx.listener(Self::key))
+            .child(motion::reveal("jump-in", panel, -13.))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use preferences::Section;
+
+    #[test]
+    fn settings_can_be_found_by_control_name_without_filling_the_default_menu() {
+        let catalog = Catalog::default();
+        let mut search = QuickSearch::default();
+        let pages = search.rank(catalog.0.iter().map(|e| e.labels(false)), "", PAGE_COUNT);
+        assert!(
+            pages
+                .iter()
+                .all(|&i| matches!(catalog.0[i], Entry::Page(_)))
+        );
+        for (query, english, section) in [
+            ("列表刷新间隔", false, Section::Refresh),
+            ("刷新间隔", false, Section::Refresh),
+            ("页面动效", false, Section::Motion),
+            ("减少动效", false, Section::Motion),
+            ("紧凑列表", false, Section::Appearance),
+            ("refresh interval", true, Section::Refresh),
+            ("reduced motion", true, Section::Motion),
+        ] {
+            let results = search.rank(catalog.0.iter().map(|e| e.labels(english)), query, 48);
+            assert!(
+                matches!(results.first().map(|&i|&catalog.0[i]),Some(Entry::Setting(actual)) if *actual==section),
+                "{query}"
+            );
+        }
+    }
+}

@@ -1,0 +1,447 @@
+use super::*;
+use gpui::{Hsla, Svg, svg};
+use gpui_kit::base::ElementExt;
+use gpui_kit::component::{Sizable, kbd::Kbd, spinner::Spinner, tooltip::Tooltip};
+
+pub(super) struct View {
+    page: Page,
+    section: preferences::Section,
+    query: String,
+    filter: Filter,
+    selected: Option<Target>,
+    application: Option<sources::Selection>,
+    graph: Option<Box<graph::Diagram>>,
+    usage: Option<hosts::Bookmark>,
+    scroll: UniformListScrollHandle,
+}
+
+macro_rules! fluent {
+    ($id:literal) => {
+        [
+            (
+                concat!("fluent/", $id, "_20_regular.svg"),
+                include_bytes!(concat!("../../assets/fluent/", $id, "_20_regular.svg")).as_slice(),
+            ),
+            (
+                concat!("fluent/", $id, "_20_filled.svg"),
+                include_bytes!(concat!("../../assets/fluent/", $id, "_20_filled.svg")).as_slice(),
+            ),
+        ]
+    };
+}
+
+type Glyph = (&'static str, &'static [u8]);
+const BRAND: Glyph = ("winordo.png", include_bytes!("../../assets/winordo.png"));
+const ICONS: [[Glyph; 2]; 10] = [
+    fluent!("board"),
+    fluent!("server"),
+    fluent!("task_list_square_ltr"),
+    fluent!("calendar_ltr"),
+    fluent!("branch_fork"),
+    fluent!("pulse"),
+    fluent!("gauge"),
+    fluent!("archive_clock"),
+    fluent!("settings"),
+    fluent!("search"),
+];
+
+pub(super) fn glyphs() -> impl Iterator<Item = Glyph> {
+    ICONS.into_iter().flatten().chain([BRAND])
+}
+
+pub(super) fn brand_icon(side: f32) -> gpui::Img {
+    gpui::img(BRAND.0)
+        .size(px(side))
+        .flex_shrink_0()
+        .rounded(px(side * 0.24))
+}
+
+impl Page {
+    pub(super) fn fluent(self, filled: bool, size: f32, color: Hsla) -> Svg {
+        svg()
+            .path(ICONS[self.tab_page() as usize][filled as usize].0)
+            .size(px(size))
+            .flex_shrink_0()
+            .text_color(color)
+    }
+
+    fn tab_label(self, en: bool, short: bool) -> &'static str {
+        if !short {
+            return self.label(en);
+        }
+        let names = if en {
+            [
+                "Home",
+                "Services",
+                "Tasks",
+                "Calendar",
+                "Links",
+                "Timeline",
+                "Optimizer",
+                "Backups",
+                "Settings",
+                "Search",
+            ]
+        } else {
+            [
+                "概览", "服务", "任务", "日历", "依赖", "活动", "优化", "快照", "设置", "搜索",
+            ]
+        };
+        names[self.tab_page() as usize]
+    }
+
+    pub(super) fn shortcut(self) -> &'static str {
+        [
+            "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
+            "Ctrl+,", "Ctrl+K",
+        ][self.tab_page() as usize]
+    }
+}
+
+impl Shell {
+    pub(super) fn enter_search(&mut self, cx: &Cx) {
+        let mut view = self.current_view(cx);
+        view.query.clear();
+        self.visits.push(view);
+        self.page = Page::Search;
+        self.scroll = UniformListScrollHandle::new();
+    }
+
+    pub(super) fn current_view(&self, cx: &Cx) -> View {
+        View {
+            page: self.page,
+            section: self.preferences.active,
+            query: self.search.read(cx).value().to_string(),
+            filter: self.filter,
+            selected: self.selected.clone(),
+            application: self.lookup.app.clone(),
+            graph: (self.page == Page::Graph).then(|| self.graph.bookmark()),
+            usage: (self.page == Page::Hosts).then(|| self.hosts.bookmark(cx)),
+            scroll: self.scroll.clone(),
+        }
+    }
+
+    pub(super) fn navigate(&mut self, page: Page, w: &mut Window, cx: &mut Cx) {
+        if self.page != page {
+            self.visits.push(self.current_view(cx));
+        }
+        self.open_view(
+            View {
+                page,
+                section: self.preferences.active,
+                query: String::new(),
+                filter: Filter::default(),
+                selected: None,
+                application: None,
+                graph: None,
+                usage: None,
+                scroll: UniformListScrollHandle::new(),
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn visit(&mut self, forward: bool, w: &mut Window, cx: &mut Cx) {
+        if let Some(view) = self.visits.go(self.current_view(cx), forward) {
+            self.open_view(view, w, cx);
+        }
+    }
+
+    fn open_view(&mut self, view: View, w: &mut Window, cx: &mut Cx) {
+        self.hosts.drag = None;
+        let within_settings = self.page == Page::Settings && view.page == Page::Settings;
+        self.page = view.page;
+        self.lookup.leave_app("", cx);
+        self.lookup.app = view.application;
+        if self.page == Page::Settings {
+            self.preferences.select(view.section, within_settings);
+        }
+        self.query = view.query.to_lowercase();
+        self.search
+            .update(cx, |i, cx| i.set_value(view.query, w, cx));
+        self.focus.focus(w, cx);
+        self.filter = view.filter;
+        self.checked.clear();
+        self.history_checked.clear();
+        self.selected = view.selected;
+        self.scroll = view.scroll;
+        self.leave_history();
+        if self.page == Page::History {
+            self.load_history(true, cx);
+        }
+        if let Some(graph) = view.graph {
+            self.graph = *graph;
+        } else if self.page == Page::Graph {
+            self.graph.reset();
+        }
+        self.placeholder(w, cx);
+        if let Some(mark) = view.usage {
+            self.restore_usage(mark, cx);
+        }
+        self.rebuild(false);
+        self.refresh_application(cx);
+        self.sync_table(false, cx);
+        if self.page == Page::Trace && Local::now().timestamp() - self.data.collected_at >= 3 {
+            self.refresh(cx);
+        }
+        if self.page == Page::Sources && self.query.is_empty() {
+            self.search.update(cx, |i, cx| i.focus(w, cx));
+        }
+        if self.page == Page::Calendar {
+            self.plan_calendar(cx);
+        }
+        cx.notify();
+    }
+
+    fn tab(
+        &self,
+        page: Page,
+        icons_only: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
+        let c = self.c;
+        let active = self.page.tab_page() == page;
+        let hover = motion::hover(
+            ("tab-interaction", page as usize),
+            self.motion.hot_tab == Some(page),
+            window,
+            cx,
+        );
+        let fg = if active {
+            c.accent
+        } else {
+            c.muted.blend(c.accent.alpha(hover))
+        };
+        let label = page.tab_label(self.en(), self.compact);
+        let title = page.label(self.en());
+        let shortcut = page.shortcut();
+        let slot = line()
+            .gap(px(7.))
+            .justify_center()
+            .px(px(if icons_only {
+                8.
+            } else if self.compact {
+                9.
+            } else {
+                13.
+            }))
+            .h(px(32.))
+            .rounded(px(7.))
+            .when(active, |s| s.bg(c.tint))
+            .when(!active, |s| s.bg(c.hover.alpha(hover)))
+            .child(page.fluent(active, 18., fg))
+            .when(!icons_only, |el| {
+                el.child(
+                    text(label, 13., if active { fg } else { c.text })
+                        .whitespace_nowrap()
+                        .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
+                )
+            });
+        stack()
+            .id(("navigation", page as usize))
+            .h_full()
+            .flex_shrink_0()
+            .relative()
+            .justify_center()
+            .items_center()
+            .cursor_pointer()
+            .active(|s| s.opacity(0.7))
+            .child(slot)
+            .on_hover(cx.listener(move |s, hot: &bool, _, cx| {
+                if *hot {
+                    s.motion.hot_tab = Some(page);
+                } else if s.motion.hot_tab == Some(page) {
+                    s.motion.hot_tab = None;
+                }
+                cx.notify();
+            }))
+            .on_prepaint(self.motion.record_tab(page))
+            .when(active, |el| el.child(self.motion.indicator(c.accent)))
+            .tooltip(move |w, cx| {
+                Tooltip::new(title)
+                    .key_binding(Some(Kbd::label(shortcut)))
+                    .build(w, cx)
+            })
+            .on_click(cx.listener(move |s, _, w, cx| {
+                if s.page != page {
+                    s.navigate(page, w, cx);
+                }
+            }))
+    }
+
+    pub(super) fn navigation(&self, width: f32, window: &mut Window, cx: &mut Cx) -> Div {
+        let c = self.c;
+        let tight = width < 780. || (self.en() && width < 865.);
+        let mut bar = line()
+            .w_full()
+            .h(px(47.))
+            .flex_shrink_0()
+            .bg(c.surface)
+            .px(px(if self.compact { 12. } else { 20. }))
+            .gap(px(if self.compact { 2. } else { 4. }))
+            .border_b_1()
+            .border_color(c.line);
+        for page in NAV {
+            bar = bar.child(self.tab(page, tight && self.page.tab_page() != page, window, cx));
+        }
+        bar.child(spacer())
+            .child(div().h(px(17.)).w(px(1.)).mx_1().bg(c.line))
+            .child(self.tab(
+                Page::Settings,
+                tight || (self.compact && self.en()),
+                window,
+                cx,
+            ))
+    }
+    fn arrow(&self, forward: bool, cx: &Cx) -> impl IntoElement + use<> {
+        let enabled = self.visits.available(forward);
+        let (symbol, caption, key) = if forward {
+            (I::ArrowRight, self.t("前进", "Forward"), "Alt+→")
+        } else {
+            (I::ArrowLeft, self.t("后退", "Back"), "Alt+←")
+        };
+        let c = self.c;
+        line()
+            .id(("history-arrow", forward as usize))
+            .size(px(30.))
+            .justify_center()
+            .rounded(px(7.))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |el| el.bg(c.hover))
+                    .active(|s| s.opacity(0.65))
+            })
+            .child(icon(
+                symbol,
+                16.,
+                if enabled {
+                    c.text
+                } else {
+                    c.subtle.alpha(0.45)
+                },
+            ))
+            .tooltip(move |w, cx| {
+                Tooltip::new(caption)
+                    .key_binding(Some(Kbd::label(key)))
+                    .build(w, cx)
+            })
+            .on_click(cx.listener(move |s, _, w, cx| s.visit(forward, w, cx)))
+    }
+
+    pub(super) fn header(&self, cx: &Cx) -> TitleBar {
+        if self.guide.is_some() {
+            return TitleBar::new()
+                .h(px(50.))
+                .bg(self.c.surface)
+                .border_color(self.c.line)
+                .child(
+                    line()
+                        .pl_2()
+                        .gap_2()
+                        .child(brand_icon(26.))
+                        .child(strong("WinOrdo", 16., self.c.text).font_family("Segoe UI")),
+                );
+        }
+        let c = self.c;
+        let jump = self.t("快速跳转", "Quick jump");
+        let refresh = self.t("刷新本机数据", "Refresh inventory");
+        let help = self.t("使用引导", "Getting started");
+        let brand = line()
+            .gap(px(9.))
+            .pl(px(6.))
+            .child(brand_icon(30.))
+            .child(strong("WinOrdo", 17., c.text).font_family("Segoe UI"))
+            .when(!self.en() && !self.compact, |s| {
+                s.child(text("时序", 13., c.subtle))
+            })
+            .child(div().w(px(1.)).h(px(17.)).mx_1().bg(c.line))
+            .child(
+                line()
+                    .gap_1()
+                    .child(self.arrow(false, cx))
+                    .child(self.arrow(true, cx)),
+            );
+        let quick = self
+            .button(
+                if self.quick.is_some() {
+                    "jump-active"
+                } else {
+                    "keyboard"
+                },
+                if self.wide { jump } else { "" },
+                Some(I::Zap),
+                Tone::Quiet,
+                cx,
+                |s, w, cx| s.open_quick(w, cx),
+            )
+            .tooltip(move |w, cx| {
+                Tooltip::new(jump)
+                    .key_binding(Some(Kbd::label("Ctrl+K")))
+                    .build(w, cx)
+            });
+        let tools = line()
+            .gap(px(3.))
+            .pr(px(10.))
+            .justify_end()
+            .child(quick)
+            .when(!self.loading, |el| {
+                el.child(
+                    self.button(
+                        "refresh",
+                        "",
+                        Some(I::RefreshCw),
+                        Tone::Quiet,
+                        cx,
+                        |s, _, cx| s.refresh(cx),
+                    )
+                    .tooltip(move |w, cx| {
+                        Tooltip::new(refresh)
+                            .key_binding(Some(Kbd::label("F5")))
+                            .build(w, cx)
+                    }),
+                )
+            })
+            .when(self.loading, |el| {
+                el.child(
+                    line()
+                        .w(px(33.))
+                        .justify_center()
+                        .child(Spinner::new().small().color(c.accent)),
+                )
+            })
+            .child(
+                self.button(
+                    "help",
+                    "",
+                    Some(I::CircleQuestionMark),
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| s.start_guide(w, cx),
+                )
+                .tooltip(move |w, cx| {
+                    Tooltip::new(help)
+                        .key_binding(Some(Kbd::label("F1")))
+                        .build(w, cx)
+                }),
+            )
+            .child(div().w(px(1.)).h(px(17.)).ml_1().bg(c.line));
+        TitleBar::new()
+            .h(px(50.))
+            .bg(c.surface)
+            .border_color(c.surface)
+            .child(brand)
+            .child(spacer())
+            .child(
+                line().w(px(if self.compact { 302. } else { 414. })).child(
+                    Input::new(&self.search)
+                        .prefix(icon(I::Search, 15., c.muted))
+                        .cleanable(true)
+                        .suffix(Kbd::label("Ctrl F").appearance(false)),
+                ),
+            )
+            .child(spacer())
+            .child(tools)
+    }
+}
