@@ -1,0 +1,63 @@
+/* WinOrdo · native design tokens. Unit values are logical pixels at 100% DPI. */
+:root {
+  --font-ui: "Segoe UI";
+  --font-cjk: "Microsoft YaHei UI";
+  --font-mono: "Consolas";
+  --body: 14px;
+  --caption: 12px;
+  --heading: 23px;
+  --stat: 31px;
+  --leading: 7px;
+  --row-height: 56px;
+  --row-dense: 46px;
+  --reading-step: 2px;
+  --radius-panel: 12px;
+  --radius-control: 7px;
+  --hover-time: 120ms;
+  --reveal-time: 155ms;
+  --settings-time: 180ms;
+  --selection-time: 190ms;
+  --page-time: 210ms;
+  --branch-time: 240ms;
+  --guide-time: 300ms;
+  --slide-distance: 16px;
+  --ease-out: cubic-bezier(0.22, 0.68, 0.24, 1);
+}
+
+[data-theme="light"] {
+  --bg: #f2f5fa;
+  --surface: #ffffff;
+  --nav: #f6f8fc;
+  --text: #15233a;
+  --muted: #485b74;
+  --subtle: #586b83;
+  --line: #dce3ee;
+  --hover: #ebf0f8;
+  --good: #046c50;
+  --warn: #925008;
+  --bad: #b32447;
+  --violet: #6943b6;
+  --azure: #2159cc;
+  --iris: #6442bd;
+  --lagoon: #006d78;
+  --berry: #a3316b;
+}
+
+[data-theme="dark"] {
+  --bg: #10151f;
+  --surface: #1a2230;
+  --nav: #1f2939;
+  --text: #edf3ff;
+  --muted: #becbdf;
+  --subtle: #a2b1c7;
+  --line: #303d51;
+  --hover: #263348;
+  --good: #5adbb4;
+  --warn: #ffca7c;
+  --bad: #ff92a4;
+  --violet: #c5abff;
+  --azure: #91baff;
+  --iris: #c2acff;
+  --lagoon: #66dae1;
+  --berry: #ffa4cf;
+}

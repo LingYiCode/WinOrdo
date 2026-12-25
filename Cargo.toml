@@ -1,0 +1,65 @@
+[package]
+name = "winordo"
+version = "0.2.5"
+edition = "2024"
+rust-version = "1.100"
+description = "WinOrdo · 时序 — Windows services and scheduled tasks"
+license = "AGPL-3.0-only"
+repository = "https://github.com/LingYiCode/WinOrdo"
+
+[features]
+frame-metrics = ["gpui/profiler"]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+nucleo-matcher = "0.3.1"
+roxmltree = "0.21"
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+toml = "1"
+unicode-segmentation = "1"
+
+[target.'cfg(windows)'.dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+image = { version = "0.25", default-features = false }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
+    "Win32_System_EventLog",
+    "Win32_System_Ole",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+strip = true
+codegen-units = 1
+panic = "abort"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

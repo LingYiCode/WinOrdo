@@ -1,0 +1,144 @@
+# WinOrdo 开发指南
+
+[项目首页](../README.md) · [前端样式](#修改前端样式与动效) · [自动构建与发布](#自动构建与发布) · [测量](#测量) · [工程与许可](#工程与许可)
+
+## 从源码构建
+
+使用 Windows x64、Rust 1.100 或更高版本的稳定工具链、Cargo、rustfmt 和 Clippy。常规 MSVC 环境需 Visual Studio Build Tools 的“使用 C++ 的桌面开发”和 Windows SDK，包含资源编译器和 `fxc.exe`。也可用 x86_64-pc-windows-gnu 工具链，配套 x64 MinGW-w64 的 GCC 和 windres。SQLite 由 rusqlite 编译并链接。
+
+在项目根目录打开 PowerShell。先确认环境并按锁文件获取当前平台依赖。第一次获取依赖需要访问 Cargo 仓库。
+
+```powershell
+rustc -V
+cargo -V
+cargo fetch --locked --target ((rustc -vV | Select-String '^host: (.*)$').Matches[0].Groups[1].Value.Trim())
+```
+
+如果没有 `fxc.exe`，在同一 PowerShell 会话中先运行以下可选脚本。它从 Cargo 元数据定位锁定的 GPUI 渲染器，用 Windows 自带的 D3DCompiler_47 编译 HLSL，并为当前会话设置 `GPUI_SHADERS_DIR`。已有 SDK 着色器编译器时可跳过。
+
+```powershell
+.\scripts\prepare-shaders.ps1
+```
+
+构建、测试和运行本地版本。按系统策略允许的方式运行本地脚本即可，不需要改变系统执行策略。若自定义了 `CARGO_TARGET_DIR`，请相应更换下方的输出路径。
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked
+cargo build --locked
+.\target\debug\winordo.exe
+cargo build --release --locked
+.\target\release\winordo.exe
+```
+
+缓存完整后可为 Cargo 命令添加 `--offline`。运行程序无需 Rust 和构建工具。Windows 测试会读取本机 SCM、调度器、事件和进程数据，并在内存中调用调度器解析 XML。快捷方式测试会在临时目录创建并删除指向测试进程的快捷方式，核实目标路径、进程匹配和文件内容。闪窗测试只观察测试进程自己的短时窗口。写入与恢复测试使用内存后端和临时数据库，测试不会更改实际服务或注册、删除任务。
+
+## 修改前端样式与动效
+
+界面由 Rust 和 GPUI 绘制。[theme.css](../frontend/theme.css) 定义字体、色板、行距、圆角和动效时长。[design.ts](../frontend/design.ts) 读取约定的 CSS 自定义属性，检查字号层级和文字对比度，计算选中、悬停、高亮颜色，并为缓动曲线生成采样点。[build.js](../frontend/build.js) 把结果写入 [generated.rs](../frontend/generated.rs)，由 [原生界面](../src/ui/design.rs) 在编译时引入。
+
+普通 Cargo 构建直接使用仓库里的生成文件。修改前端时准备 Node.js 24 和 npm，在仓库根目录执行下列命令。脚本通过 [Node.js 的 TypeScript 支持](https://nodejs.org/api/typescript.html) 读取类型可擦除的源码。
+
+```powershell
+npm.cmd --prefix frontend ci --ignore-scripts --no-audit --no-fund
+npm.cmd --prefix frontend run build
+npm.cmd --prefix frontend test
+cargo build --locked
+.\target\debug\winordo.exe
+```
+
+在 WSL 中验证样式时，把前三条命令中的 `npm.cmd` 换成 `npm`。修改 CSS 或生成逻辑后，重新生成并一并提交 `frontend/generated.rs`。测试会执行 TypeScript 类型检查、颜色与布局检查、缓动曲线测试，并核对生成文件。程序运行时无需 Node.js 或联网下载字体。界面优先使用 Segoe UI，中文回退到 Microsoft YaHei UI，表格数字使用等宽数字特性。
+
+## 自动构建与发布
+
+[Windows CI and Release](../.github/workflows/windows.yml) 在提交到 `main` 和向 `main` 提交 PR 时检查前端样式、版本信息、格式、Clippy 和 Windows 测试。打包使用 Rust 1.100.1 和 Windows x64 MSVC，常规测试任务只读仓库。打包任务在临时 Windows 环境中安装、再次运行同一版本的安装程序，再卸载。它会比对安装目录与便携包里的文件哈希，并检查重装和卸载是否保留模拟用户数据。
+
+1. 发布前同步更新 `Cargo.toml`、`Cargo.lock`、`assets/winordo.rc`、`docs/quickstart.txt`、中英文 README 中的下载链接和版本号。在 `docs/releases/vX.Y.Z.md` 记录本次变化。更新依赖时检查 [补充许可](../assets/LICENSE-SUPPLEMENT)。
+2. 在 [Actions](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml) 选择 **Run workflow**。版本标签留空时仅生成测试用安装版与便携版，在当次运行的 Artifacts 区域保留 14 天。
+3. 正式发布时，选择 `main` 并填写与项目版本一致的新标签，例如 `v0.2.5`。也可以直接推送对应的 `vX.Y.Z` 标签。两种方式选一种即可。检查和打包通过后，独立任务会发布安装版、便携版和校验文件。手动发布不会移动已有标签或覆盖已有 Release。
+
+也可以在本地完成上面的 Release 构建后运行以下命令。以下命令只打包便携版。自定义 Cargo 输出路径时，第二条命令的 `-Executable` 应指向实际的程序文件。
+
+```powershell
+.\scripts\package.ps1
+.\tests\package.ps1 -Executable .\target\release\winordo.exe
+```
+
+[打包脚本](../scripts/package.ps1) 只收录程序、使用说明和许可材料，输出到 `target/packages`。[校验脚本](../tests/package.ps1) 核对 SHA-256、归档文件清单、程序和许可内容。
+
+同时生成安装版需要 [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.1，放在默认安装目录或将 `ISCC.exe` 加入 PATH。也可以在第一条命令中通过 `-Iscc` 指定编译器路径。安装包使用与便携包相同的程序、说明和许可文件，沿用先前的安装标识，按用户安装。安装程序的发布者字段为 `LingYi`。当前流水线没有配置 Authenticode 代码签名证书。
+
+```powershell
+.\scripts\package.ps1 -WithInstaller
+.\tests\package.ps1 -Executable .\target\release\winordo.exe -WithInstaller
+```
+
+## 应用图标
+
+标题栏与引导使用内嵌的 [PNG](../assets/winordo.png)，资源管理器和任务栏使用多尺寸 [ICO](../assets/winordo.ico)。两份资源都已随源码提供。[图标生成脚本](../scripts/prepare-icon.ps1)接受边长至少 256 像素的正方形 PNG。
+
+## 测量
+
+以下命令在本机测量搜索、窗口和空闲指标。窗口测试需要可交互的 Windows 桌面。脚本将指定的程序复制到独立临时目录，启动不抢焦点的窗口，只向所启动的进程发送测试消息。退出后清除临时目录。请勿操作、最小化或关闭测试窗口。
+
+```powershell
+cargo run --release --locked --example search
+.\scripts\measure.ps1 -Exe .\target\release\winordo.exe -Seconds 15
+.\scripts\measure.ps1 -Exe .\target\release\winordo.exe -Seconds 15 -FirstRun
+.\scripts\measure.ps1 -Exe .\target\release\winordo.exe -Seconds 190
+.\tests\search-window.ps1 -Exe .\target\release\winordo.exe -Rounds 20
+.\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckSettings
+.\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckCpu
+```
+
+- [匹配基准](../examples/search.rs)报告本机清单及重复扩展的万条数据的匹配耗时，另测快速跳转高亮和活动索引。计时不含加载、按键和绘制。
+- [窗口测量](../scripts/measure.ps1)只在内存中观察应用窗口的像素，估算首次出现内容的时间。默认跳过引导，`-FirstRun` 测新用户看到的引导页。等待 5 秒后测工作集、私有提交和按逻辑处理器数归一化的 CPU。190 秒测量另比较起止各 15 秒的平均工作集，覆盖资源历史轮换。脚本不会清空系统缓存或修改系统设置。
+- [窗口回归](../tests/search-window.ps1)检查首次跳过、前后切换、偏好保存、完成和重播，然后重启并在 `windows` 和 `windows~` 之间切换，验证退格、Esc 和列表刷新。耗时包含消息投递与 `PrintWindow` 观测开销。若清单没有匹配 Windows 的条目或未及时读完，测试会失败。
+- `-CheckCpu` 在 880 × 590 的测试窗口切换整机与服务进程 CPU，比较暂停、切换筛选和等待新样本前后的指标区，检查返回实时、Esc 取消及再次打开排行。输出的 `CountdownProcessCpuPercent` 是倒计时内约 2.1 秒的测试进程 CPU 使用率，已按逻辑处理器数归一化。需要单处理器组、支持浅色主题的交互桌面。
+- `-CheckSettings` 在 880 × 590 的测试窗口验证强调色、列表字号、动效预览、方向键、写入失败回退、F5 重置倒计时、自动刷新、取消定时、立即刷新和引导返回。包含实际等待刷新间隔的时间。
+
+在独立构建目录测量 GPUI 绘制和转场。编译后依次测量搜索、主页面和设置分类切换、引导翻页和依赖分支收放。测试程序只有在脚本设置 `WINORDO_FRAME_METRICS=1` 时才在临时目录生成统计文件。后台测试窗口在此模式下解除 GPUI 对非活动窗口的 30 Hz 限制，保留系统低电量及温度限制。常规发行版不包含这个测量模块。
+
+```powershell
+cargo build --release --locked --features frame-metrics --target-dir target\metrics
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -SkipGuide -MeasureFrames -Rounds 48
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureNavigation -Rounds 4
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureNavigation -ReducedMotion -Rounds 2
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureSettings -Rounds 3
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureSettings -ReducedMotion -Rounds 2
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureInteractions -Rounds 4
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureInteractions -ReducedMotion -Rounds 2
+```
+
+`-MeasureSettings` 每轮使用方向键往返五个分类，`Settings` 中记录八次切换。使用 `-MeasureInteractions` 时需要至少 880 × 580 个逻辑像素和一项可读的服务依赖。测试仅在内存中定位窗口内蓝色根节点，并在相同位置反复点击分支按钮。统计结果的 `Guide` 和 `Branches` 分别列出完成次数、中间帧数以及连续帧的间隔。
+
+## 工程与许可
+
+- [src/native](../src/native) 封装 SCM、任务计划程序 COM、事件日志、文件信息、服务宿主采样和短时窗口观察。Tokio 工作线程执行系统访问，窗口观察使用独立消息循环。
+- [src/ui](../src/ui) 提供 GPUI 页面与虚拟列表。[interaction.rs](../src/interaction.rs) 处理引导、浏览记录和快速跳转。[dependency.rs](../src/dependency.rs) 负责分层布局和路径查找。
+- [usage.rs](../src/usage.rs) 维护进程采样历史。[investigation.rs](../src/investigation.rs) 关联窗口、日志和任务实例。[analysis.rs](../src/analysis.rs) 实现日历、依赖与排查规则。
+- [changes.rs](../src/changes.rs) 管理操作计划、确认与回读。[store.rs](../src/store.rs) 管理备份和历史。[tests](../tests) 覆盖分析、配置安全、XML 往返和只读 Windows 集成。
+
+WinOrdo 项目代码使用 [GNU Affero General Public License v3.0](../LICENSE)（`AGPL-3.0-only`）。[Cargo.toml](../Cargo.toml) 和 [Cargo.lock](../Cargo.lock) 记录 Rust 依赖与版本。下表列出直接使用的主要组件。
+
+| 组件 | 用途 | 组件许可 |
+| --- | --- | --- |
+| GPUI、GPUI Kit | 窗口、数据表、标签栏、输入控件和动效 | Apache-2.0 |
+| windows-rs | Windows 服务、计划任务、事件和进程接口 | MIT 或 Apache-2.0 |
+| Tokio | 异步任务和后台工作线程 | MIT |
+| rusqlite、libsqlite3-sys | SQLite 数据库绑定 | MIT |
+| nucleo-matcher | 快速跳转中的模糊搜索 | MPL-2.0 |
+| serde、serde_json、toml | 配置、记录和快照的序列化 | MIT 或 Apache-2.0 |
+| chrono、roxmltree、unicode-segmentation | 时间处理、XML 读取和文本分段 | MIT 或 Apache-2.0 |
+| anyhow、image | 错误处理和应用图标像素处理 | MIT 或 Apache-2.0 |
+| embed-resource | 构建时嵌入 Windows 图标与版本信息 | MIT |
+| [TypeScript](../frontend/package.json) | 构建时的样式类型检查 | Apache-2.0 |
+| [Fluent UI System Icons](../assets/LICENSE-FLUENT) | 顶部导航图标 | MIT |
+| [Lucide 与 Feather](../assets/LICENSE-LUCIDE) | 组件和操作图标 | ISC、MIT |
+| [Inno Setup 简体中文语言文件](../scripts/installer/LICENSE-ChineseSimplified) | 安装向导本地化 | MIT |
+
+安装版和便携版均包含项目 `LICENSE` 和 `notices` 目录。`notices/THIRD-PARTY-NOTICES.txt` 列出当前目标平台的运行依赖、版本、许可及对应的源码包链接。图标、nucleo-matcher 与 Rust 标准库的许可文本另附。安装版还附带安装向导简体中文语言文件的许可。
+
+Copyright © 2026 WinOrdo contributors

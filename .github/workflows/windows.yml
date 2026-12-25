@@ -1,0 +1,195 @@
+name: Windows CI and Release
+run-name: "${{ inputs.release_tag && format('Release {0}', inputs.release_tag) || format('Windows x64 · {0}', github.ref_name) }}"
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag, e.g. v0.2.5 (leave empty for test packages)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: "${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_type == 'tag' && github.ref_name || '' }}"
+
+jobs:
+  windows:
+    name: Check and build Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '5'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify native styles and interaction curves
+        working-directory: frontend
+        run: |
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd test
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt --no-self-update
+
+      - name: Check package version and release ref
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:RELEASE_TAG -and $env:GITHUB_REF -ne 'refs/heads/main') {
+            throw 'Run manual releases from main.'
+          }
+          .\scripts\package.ps1 -Tag $env:RELEASE_TAG -CheckOnly
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Select Windows SDK shader compiler
+        run: |
+          $fxc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\fxc.exe' -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if ($fxc) {
+            "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          } else {
+            .\scripts\prepare-shaders.ps1
+            "GPUI_SHADERS_DIR=$env:GPUI_SHADERS_DIR" >> $env:GITHUB_ENV
+          }
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Check optional diagnostics
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run Rust tests on Windows
+        run: cargo test --locked
+
+      - name: Build portable executable
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Package and verify the installer and portable archive
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          $exe = 'target\x86_64-pc-windows-msvc\release\winordo.exe'
+          .\scripts\package.ps1 -Tag $env:RELEASE_TAG -Executable $exe -WithInstaller
+          .\tests\package.ps1 -Executable $exe -Directory 'target\packages' -WithInstaller
+          if ($env:RELEASE_TAG) {
+            Copy-Item -LiteralPath "docs/releases/$env:RELEASE_TAG.md" -Destination 'target/packages/changes.md'
+          }
+
+      - name: Check installation, upgrade and data retention on the disposable runner
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          $package = (Resolve-Path 'target\packages\WinOrdo-*-setup-x64.exe').Path
+          $archive = (Resolve-Path 'target\packages\WinOrdo-*-windows-x64.zip').Path
+          $app = Join-Path $env:RUNNER_TEMP 'WinOrdo Test'
+          $reference = Join-Path $env:RUNNER_TEMP 'WinOrdo Portable'
+          Expand-Archive -LiteralPath $archive -DestinationPath $reference
+          $marker = Join-Path $app 'winordo-data\test.txt'
+          $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          foreach ($pass in 1, 2) {
+            $argsList = $silent + @('/SP-', '/NOICONS', ('/DIR="' + $app + '"'))
+            $process = Start-Process $package -ArgumentList $argsList -PassThru -Wait
+            if ($process.ExitCode -ne 0) { throw "Setup pass $pass failed ($($process.ExitCode))." }
+            if ($pass -eq 1) {
+              New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+              [IO.File]::WriteAllText($marker, 'keep')
+            }
+            if ((Get-Content -LiteralPath $marker -Raw) -cne 'keep') { throw 'Upgrade changed user data.' }
+          }
+          foreach ($file in Get-ChildItem -LiteralPath $reference -File -Recurse) {
+            $installed = Join-Path $app ([IO.Path]::GetRelativePath($reference, $file.FullName))
+            if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw "Installer payload mismatch for $($file.Name)."
+            }
+          }
+          $uninstaller = (Resolve-Path "$app\unins*.exe").Path
+          $process = Start-Process $uninstaller -ArgumentList $silent -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath "$app\WinOrdo.exe")) { throw 'Uninstall failed.' }
+          if ((Get-Content -LiteralPath $marker -Raw) -cne 'keep') { throw 'Uninstall changed user data.' }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        with:
+          name: winordo-windows-x64
+          path: |
+            target/packages/WinOrdo-*-windows-x64.zip
+            target/packages/WinOrdo-*-setup-x64.exe
+            target/packages/SHA256SUMS.txt
+            target/packages/changes.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: windows
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: winordo-release-${{ inputs.release_tag || github.ref_name }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winordo-windows-x64
+          path: package
+          digest-mismatch: error
+
+      - name: Verify and publish the tested commit
+        working-directory: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${RELEASE_TAG#v}"
+          archive="WinOrdo-$version-windows-x64.zip"
+          installer="WinOrdo-$version-setup-x64.exe"
+          [[ -s "$archive" && -s "$installer" && -s SHA256SUMS.txt && -s changes.md ]]
+          [[ "$(sha256sum "$archive" "$installer")" == "$(cat SHA256SUMS.txt)" ]]
+          unzip -tq "$archive"
+          if [[ "$GITHUB_EVENT_NAME" == 'push' ]]; then
+            [[ "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+            tag_args=(--verify-tag)
+          else
+            refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')"
+            if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$refs"; then
+              echo "::error::Tag already exists. Re-run its tag workflow instead of moving it."
+              exit 1
+            fi
+            tag_args=(--target "$GITHUB_SHA")
+          fi
+          download="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          echo "**[安装版 EXE]($download/$installer)** · **[便携版 ZIP]($download/$archive)** · [SHA-256]($download/SHA256SUMS.txt)" > notes.md
+          # The changelog starts with a title. The release already displays it.
+          tail -n +2 changes.md >> notes.md
+          echo >> notes.md
+          echo "[使用指南](https://github.com/$GH_REPO/blob/$RELEASE_TAG/docs/guide.md) · [对应源码](https://github.com/$GH_REPO/tree/$GITHUB_SHA) · [AGPL-3.0](https://github.com/$GH_REPO/blob/$RELEASE_TAG/LICENSE)" >> notes.md
+          gh release create "$RELEASE_TAG" "$installer" "$archive" SHA256SUMS.txt "${tag_args[@]}" \
+            --title "WinOrdo · 时序 $RELEASE_TAG" --notes-file notes.md --latest
+          gh release view "$RELEASE_TAG" --json url,assets,isDraft,isPrerelease \
+            --jq 'if (.isDraft or .isPrerelease or (.assets | length) != 3) then error("Incomplete release") else .url end'

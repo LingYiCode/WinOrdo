@@ -1,0 +1,392 @@
+//! Settings has its own navigation rail. Only the active pane is built.
+use super::*;
+use gpui::{Role, relative};
+use gpui_kit::component::kbd::Kbd;
+use settings::REFRESH_INTERVALS;
+
+mod controls;
+mod help;
+mod panels;
+mod schedule;
+pub(super) use schedule::AutoRefresh;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Section {
+    #[default]
+    Appearance,
+    Motion,
+    Refresh,
+    Keys,
+    Data,
+}
+
+impl Section {
+    pub(super) const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::Motion,
+        Self::Refresh,
+        Self::Keys,
+        Self::Data,
+    ];
+
+    pub(super) fn label(self, en: bool) -> &'static str {
+        let (zh, english) = match self {
+            Self::Appearance => ("外观与语言", "Appearance"),
+            Self::Motion => ("页面动效", "Page motion"),
+            Self::Refresh => ("列表刷新", "List refresh"),
+            Self::Keys => ("快捷键", "Shortcuts"),
+            Self::Data => ("本地数据", "Local data"),
+        };
+        if en { english } else { zh }
+    }
+
+    pub(super) fn alias(self, en: bool) -> &'static str {
+        let (zh, english) = match self {
+            Self::Appearance => (
+                "主题、强调色、列表字号、语言与紧凑列表",
+                "Theme, accent color, list font size, language and density",
+            ),
+            Self::Motion => ("流畅动画与减少动效", "Animation and reduced motion"),
+            Self::Refresh => (
+                "列表刷新间隔、自动刷新与手动刷新",
+                "Auto refresh interval and manual refresh",
+            ),
+            Self::Keys => (
+                "键盘操作与首次使用引导",
+                "Keyboard controls and welcome tour",
+            ),
+            Self::Data => ("配置文件、历史与快照", "Settings, history and snapshots"),
+        };
+        if en { english } else { zh }
+    }
+
+    fn icon(self) -> I {
+        match self {
+            Self::Appearance => I::Palette,
+            Self::Motion => I::Layers,
+            Self::Refresh => I::RefreshCw,
+            Self::Keys => I::Keyboard,
+            Self::Data => I::Database,
+        }
+    }
+
+    fn offset(self, delta: isize) -> Self {
+        Self::ALL[(self as usize)
+            .saturating_add_signed(delta)
+            .min(Self::ALL.len() - 1)]
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub(super) active: Section,
+    hover: Option<Section>,
+    sequence: usize,
+    direction: f32,
+    demo: bool,
+    saved: Option<gpui::Task<()>>,
+    refreshed: Option<gpui::Task<()>>,
+    by_keyboard: bool,
+}
+
+impl Panel {
+    pub(super) fn select(&mut self, target: Section, animate: bool) {
+        self.hover = None;
+        self.refreshed = None;
+        self.by_keyboard = false;
+        self.direction = if animate && target != self.active {
+            if target as usize > self.active as usize {
+                1.
+            } else {
+                -1.
+            }
+        } else {
+            0.
+        };
+        self.active = target;
+        self.sequence = self.sequence.wrapping_add(1);
+    }
+}
+
+impl Shell {
+    pub(super) fn open_setting(&mut self, section: Section, w: &mut Window, cx: &mut Cx) {
+        let within = self.page == Page::Settings;
+        if !within {
+            self.navigate(Page::Settings, w, cx);
+        } else if self.preferences.active != section {
+            self.visits.push(self.current_view(cx));
+        } else {
+            self.focus.focus(w, cx);
+            return;
+        }
+        self.preferences.select(section, within);
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn settings_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        if key.modifiers.control
+            || key.modifiers.alt
+            || key.modifiers.platform
+            || self.search.focus_handle(cx).is_focused(w)
+        {
+            return false;
+        }
+        let section = self.preferences.active;
+        match key.key.as_str() {
+            "up" | "down" | "home" | "end" => {
+                let next = match key.key.as_str() {
+                    "home" => Section::Appearance,
+                    "end" => Section::Data,
+                    "up" => section.offset(-1),
+                    _ => section.offset(1),
+                };
+                self.open_setting(next, w, cx);
+                self.preferences.by_keyboard = true;
+            }
+            "left" | "right" if matches!(section, Section::Motion | Section::Refresh) => {
+                let delta = if key.key == "left" { -1 } else { 1 };
+                if section == Section::Motion {
+                    let index = self.motion_index().saturating_add_signed(delta).min(2);
+                    self.choose_motion(index, cx);
+                } else {
+                    let index = self
+                        .interval_index()
+                        .saturating_add_signed(delta)
+                        .min(REFRESH_INTERVALS.len() - 1);
+                    self.choose_interval(index, cx);
+                }
+                self.focus.focus(w, cx);
+                self.preferences.by_keyboard = true;
+            }
+            "enter" if self.focus.is_focused(w) && section == Section::Motion => {
+                self.preferences.demo = !self.preferences.demo;
+            }
+            "enter" if self.focus.is_focused(w) && section == Section::Refresh => self.refresh(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn sidebar(&self, w: &mut Window, cx: &mut Cx) -> Div {
+        let c = self.c;
+        let active = self.preferences.active;
+        let height = if self.short { 42. } else { 47. };
+        let stride = height + 4.;
+        let position = gpui_kit::base::transition(
+            "settings-marker",
+            active as usize as f32,
+            gpui_kit::base::Transition::new(Duration::from_millis(design::SETTINGS_TIME))
+                .ease(motion::ease),
+            w,
+            cx,
+        );
+        let marker = line()
+            .absolute()
+            .left_0()
+            .top(px(stride * position))
+            .h(px(height))
+            .w_full()
+            .rounded(px(8.))
+            .bg(c.tint)
+            .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(c.accent));
+        let mut nav = stack().relative().gap(px(4.)).flex_shrink_0().child(marker);
+        for (i, section) in Section::ALL.into_iter().enumerate() {
+            let chosen = section == active;
+            let hot = motion::hover(
+                ("settings-hover", i),
+                self.preferences.hover == Some(section),
+                w,
+                cx,
+            );
+            let ink = if chosen { c.accent } else { c.text };
+            let label = section.label(self.en());
+            let ring = self.preferences.by_keyboard && chosen && self.focus.is_focused(w);
+            nav = nav.child(
+                line()
+                    .id(("setting-section", i))
+                    .role(Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(chosen)
+                    .focusable()
+                    .tab_stop(chosen)
+                    .h(px(height))
+                    .w_full()
+                    .flex_shrink_0()
+                    .gap(px(11.))
+                    .px(px(13.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if ring {
+                        c.accent
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .focus_visible(move |v| v.border_color(c.accent))
+                    .when(!chosen, |v| v.bg(c.hover.alpha(hot * 0.82)))
+                    .active(|v| v.opacity(0.7))
+                    .child(icon(
+                        section.icon(),
+                        17.,
+                        if chosen { ink } else { c.muted },
+                    ))
+                    .child(
+                        text(label, 14., ink)
+                            .whitespace_nowrap()
+                            .when(chosen, |v| v.font_weight(gpui::FontWeight::SEMIBOLD)),
+                    )
+                    .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
+                        if *inside {
+                            s.preferences.hover = Some(section)
+                        } else if s.preferences.hover == Some(section) {
+                            s.preferences.hover = None
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.preferences.by_keyboard = false;
+                        s.open_setting(section, w, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let replay = self.t("首次使用引导", "Welcome tour");
+        self.panel()
+            .flex_shrink_0()
+            .w(px(if self.compact { 190. } else { 222. }))
+            .p(px(10.))
+            .child(
+                text(self.t("设置分类", "Settings menu"), 12., c.muted)
+                    .px_3()
+                    .py_2()
+                    .mb_1(),
+            )
+            .child(
+                nav.id("settings-categories")
+                    .role(Role::TabList)
+                    .aria_label(self.t("设置分类", "Settings menu")),
+            )
+            .child(spacer())
+            .child(self.divider())
+            .child(
+                line()
+                    .mt_2()
+                    .id("tour-replay")
+                    .role(Role::Button)
+                    .aria_label(replay)
+                    .focusable()
+                    .tab_stop(true)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |v| v.border_color(c.accent))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(7.))
+                    .h(px(39.))
+                    .cursor_pointer()
+                    .hover(move |v| v.bg(c.hover))
+                    .active(|v| v.opacity(0.72))
+                    .child(icon(I::CirclePlay, 17., c.accent))
+                    .child(text(replay, 13., c.text))
+                    .child(spacer())
+                    .child(Kbd::label("F1"))
+                    .on_click(cx.listener(|s, _, w, cx| s.start_guide(w, cx))),
+            )
+    }
+
+    pub(super) fn settings(&self, w: &mut Window, cx: &mut Cx) -> Div {
+        let section = self.preferences.active;
+        let c = self.c;
+        let inner = match section {
+            Section::Appearance => self.appearance_pane(w, cx),
+            Section::Motion => self.motion_pane(w, cx),
+            Section::Refresh => self.refresh_pane(w, cx),
+            Section::Keys => self.keys_pane(),
+            Section::Data => self.data_pane(cx),
+        };
+        let head = line()
+            .w_full()
+            .gap_2()
+            .child(strong(section.label(self.en()), 19., c.text))
+            .child(spacer())
+            .when(section == Section::Motion, |v| {
+                v.child(if cx.reduce_motion() {
+                    pill(self.t("已减少动效", "Reduced"), c.muted)
+                } else {
+                    pill(self.t("流畅动画", "Smooth"), c.accent)
+                })
+            })
+            .when(section == Section::Refresh, |v| {
+                v.child(if self.prefs.refresh_seconds == 0 {
+                    pill(self.t("手动模式", "Manual"), c.muted)
+                } else {
+                    pill(self.t("自动刷新", "Automatic"), c.good)
+                })
+            });
+        let inset = if self.compact || self.short { 16. } else { 24. };
+        let panel = stack()
+            .w_full()
+            .flex_shrink_0()
+            .p(px(inset))
+            .gap(px(if self.short { 12. } else { 19. }))
+            .child(head)
+            .child(inner);
+        let direction = self.preferences.direction;
+        let id = self.preferences.sequence;
+        let body = panel.relative().with_animation(
+            ("preference-pane", id),
+            Animation::new(Duration::from_millis(if direction == 0. {
+                1
+            } else {
+                design::SETTINGS_TIME
+            }))
+            .with_easing(motion::ease),
+            move |el, t| {
+                if direction == 0. {
+                    el
+                } else {
+                    #[cfg(feature = "frame-metrics")]
+                    super::metrics::settings(id, t);
+                    el.top(px((1. - t) * direction * 12.))
+                        .opacity(0.28 + 0.72 * t)
+                }
+            },
+        );
+        let scroll = stack()
+            .id(("preference-content", section as usize))
+            .flex_1()
+            .overflow_y_scrollbar()
+            .child(body);
+        line()
+            .w_full()
+            .min_h_0()
+            .flex_1()
+            .items_stretch()
+            .gap(px(if self.compact { 12. } else { 18. }))
+            .child(self.sidebar(w, cx))
+            .child(self.panel().flex_1().overflow_hidden().child(scroll))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_navigation_stops_at_either_end_and_keeps_the_previous_direction() {
+        let mut panel = Panel::default();
+        assert_eq!(panel.active.offset(-1), Section::Appearance);
+        assert_eq!(Section::Data.offset(1), Section::Data);
+        panel.select(Section::Refresh, true);
+        assert_eq!(panel.direction, 1.);
+        panel.select(Section::Motion, true);
+        assert_eq!(panel.direction, -1.);
+        panel.select(Section::Data, false);
+        assert_eq!(panel.direction, 0.);
+    }
+}

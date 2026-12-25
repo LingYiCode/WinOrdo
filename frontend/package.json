@@ -1,0 +1,13 @@
+{
+  "name": "winordo-design",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^22.18.0 || >=24.0.0" },
+  "scripts": {
+    "build": "node build.js",
+    "test": "tsc --noEmit && node --test design.test.js && node build.js --check"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
