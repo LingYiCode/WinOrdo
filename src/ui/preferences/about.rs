@@ -1,0 +1,545 @@
+use super::*;
+use gpui::Hsla;
+use gpui_kit::component::{Sizable, spinner::Spinner, switch::Switch, tooltip::Tooltip};
+use std::path::Path;
+use winordo::updates::{self, CURRENT, Failure, PROJECT, Updates, VERSION};
+
+pub(in crate::ui) struct ReleaseCheck {
+    settings: Updates,
+    timer: Option<gpui::Task<()>>,
+    checking: bool,
+    save_failed: bool,
+    elevated: Option<bool>,
+}
+
+impl ReleaseCheck {
+    pub(in crate::ui) fn load(dir: &Path) -> Self {
+        let loaded = Updates::load(dir);
+        Self {
+            timer: None,
+            checking: false,
+            save_failed: loaded.is_err(),
+            // Never silently enable network access after a config read error.
+            settings: loaded.unwrap_or_else(|_| Updates {
+                automatic: false,
+                ..Updates::default()
+            }),
+            elevated: native::updates::elevated(),
+        }
+    }
+}
+
+impl Shell {
+    fn check_delay(&self) -> Option<Duration> {
+        self.releases.settings.delay(
+            Local::now().timestamp(),
+            self.ui.guide_completed && self.guide.is_none(),
+        )
+    }
+
+    pub(in crate::ui) fn schedule_release_check(&mut self, cx: &Cx) {
+        if self.releases.checking || !self.releases.settings.automatic || self.guide.is_some() {
+            self.releases.timer = None;
+            return;
+        }
+        if self.releases.timer.is_some() {
+            return;
+        }
+        let Some(delay) = self.check_delay() else {
+            return;
+        };
+        let timer = cx.background_executor().timer(delay);
+        self.releases.timer = Some(cx.spawn(async move |weak, cx| {
+            timer.await;
+            let _ = weak.update(cx, |shell, cx| {
+                shell.releases.timer = None;
+                shell.check_release(false, cx);
+            });
+        }));
+    }
+
+    pub(super) fn check_release(&mut self, manual: bool, cx: &mut Cx) {
+        if self.releases.checking || (!manual && self.check_delay().is_none()) {
+            return;
+        }
+        self.releases.timer = None;
+        self.releases.checking = true;
+        cx.notify();
+        self.job(
+            cx,
+            || Ok(native::updates::latest()),
+            move |s, response, cx| {
+                s.releases.checking = false;
+                if !manual && !s.releases.settings.automatic {
+                    return;
+                }
+                let state = &mut s.releases;
+                state.settings.record(
+                    Local::now().timestamp(),
+                    response.unwrap_or(Err(Failure::Network)),
+                );
+                state.save_failed = state.settings.save(&s.dir).is_err();
+                let on_page = s.page == Page::Settings && s.preferences.active == Section::About;
+                if !on_page && (manual || s.releases.settings.available().is_some()) {
+                    s.acknowledge(s.release_status().0, cx);
+                }
+                s.schedule_release_check(cx);
+            },
+        );
+    }
+
+    pub(in crate::ui) fn update_switch(&self, id: &'static str, cx: &Cx) -> Switch {
+        Switch::new(id)
+            .checked(self.releases.settings.automatic)
+            .color(self.c.primary)
+            .accessibility_label(self.t("自动检查更新", "Check for updates automatically"))
+            .on_change(cx.listener(|s, automatic: &bool, _, cx| {
+                let mut next = s.releases.settings.clone();
+                next.automatic = *automatic;
+                if s.saved_preference(next.save(&s.dir), cx) {
+                    s.releases.settings = next;
+                    s.releases.save_failed = false;
+                    s.releases.timer = None;
+                    s.schedule_release_check(cx);
+                }
+            }))
+    }
+
+    fn release_status(&self) -> (String, I, Hsla) {
+        let state = &self.releases.settings;
+        let c = self.c;
+        if self.releases.checking {
+            return (
+                self.t("正在检查更新…", "Checking for updates…").into(),
+                I::RefreshCw,
+                c.accent,
+            );
+        }
+        if let Some(version) = state.available() {
+            let message = if self.en() {
+                format!("WinOrdo v{version} is available")
+            } else {
+                format!("发现新版本 v{version}")
+            };
+            return (message, I::ArrowDownToLine, c.accent);
+        }
+        if state.failure.is_some() {
+            return (
+                self.t("检查更新失败", "Update check failed").into(),
+                I::CircleAlert,
+                c.warn,
+            );
+        }
+        if let Some(version) = state.latest.as_ref() {
+            if version < &*CURRENT {
+                return (
+                    self.t("当前版本高于最新正式版", "Ahead of the latest release")
+                        .into(),
+                    I::Info,
+                    c.accent,
+                );
+            }
+            return (
+                self.t("已是最新版本", "You're up to date").into(),
+                I::CircleCheck,
+                c.good,
+            );
+        }
+        (
+            self.t("软件更新", "Software updates").into(),
+            I::RefreshCw,
+            c.accent,
+        )
+    }
+
+    fn check_message(&self) -> String {
+        let state = &self.releases.settings;
+        if self.releases.checking {
+            return self
+                .t(
+                    "正在向 GitHub 查询正式版号",
+                    "Checking the latest GitHub release",
+                )
+                .into();
+        }
+        let Some(when) = state
+            .checked_at
+            .and_then(chrono::DateTime::from_timestamp_secs)
+        else {
+            return self
+                .t(
+                    "尚未检查 · 仅接收正式版",
+                    "Not checked yet · Stable releases",
+                )
+                .into();
+        };
+        let local = when
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        format!("{}  {}", self.t("上次检查", "Last checked"), local)
+    }
+
+    fn release_error(&self, error: Failure) -> &'static str {
+        match error {
+            Failure::Timeout => self.t(
+                "连接超时，请稍后重试。",
+                "The connection timed out. Try again later.",
+            ),
+            Failure::Limited => self.t(
+                "GitHub 暂时限制了访问，请稍后重试。",
+                "GitHub temporarily limited access. Try again later.",
+            ),
+            Failure::Unavailable => self.t(
+                "暂时无法获取正式版，请稍后重试。",
+                "Releases are temporarily unavailable. Please try again.",
+            ),
+            Failure::SecureConnection => self.t(
+                "安全连接失败，请检查系统时间和网络。",
+                "Secure connection failed. Check your clock and network.",
+            ),
+            Failure::Network => self.t(
+                "无法连接 GitHub，请检查网络或系统代理。",
+                "Cannot reach GitHub. Check your network or proxy.",
+            ),
+            Failure::InvalidResponse => self.t(
+                "未能确认正式版号，请稍后重试。",
+                "Could not verify the release version. Try again later.",
+            ),
+        }
+    }
+
+    pub(in crate::ui) fn version_button(&self, cx: &Cx) -> impl IntoElement {
+        let c = self.c;
+        let available = self.releases.settings.available();
+        let color = if available.is_some() {
+            c.accent
+        } else {
+            c.muted
+        };
+        let caption = match available {
+            Some(v) if self.en() => format!("Update v{v}"),
+            Some(v) => format!("新版 v{v}"),
+            None => format!("WinOrdo  {VERSION}"),
+        };
+        let tip = self.t("关于与更新", "About and updates");
+        line()
+            .id("footer-version")
+            .role(Role::Button)
+            .aria_label(tip)
+            .cursor_pointer()
+            .rounded(px(6.))
+            .px_2()
+            .gap_1()
+            .h(px(25.))
+            .flex_shrink_0()
+            .when(available.is_some(), |s| {
+                s.bg(c.tint).child(icon(I::ArrowDownToLine, 14., color))
+            })
+            .hover(move |s| s.bg(c.hover))
+            .active(|s| s.opacity(0.75))
+            .child(text(caption, 12., color))
+            .tooltip(move |w, cx| {
+                Tooltip::new(tip)
+                    .key_binding(Some(Kbd::label("Ctrl+9")))
+                    .build(w, cx)
+            })
+            .on_click(cx.listener(|s, _, w, cx| s.open_setting(Section::About, w, cx)))
+    }
+
+    fn update_card(&self, cx: &Cx) -> Div {
+        let c = self.c;
+        let state = &self.releases.settings;
+        let checking = self.releases.checking;
+        let new_version = state.available();
+        let (status, glyph, ink) = self.release_status();
+        let action = if checking {
+            self.t("检查中", "Checking")
+        } else if state.failure.is_some() {
+            self.t("重试", "Retry")
+        } else {
+            self.t("检查更新", "Check for updates")
+        };
+        let check = self
+            .button(
+                "check-for-update",
+                action,
+                Some(I::RefreshCw),
+                if new_version.is_some() {
+                    Tone::Neutral
+                } else {
+                    Tone::Primary
+                },
+                cx,
+                |s, _, cx| s.check_release(true, cx),
+            )
+            .role(Role::Button)
+            .aria_label(action)
+            .focusable()
+            .tab_stop(!checking)
+            .focus_visible(move |v| v.border_color(c.text))
+            .when(checking, |v| v.opacity(0.58).cursor_default());
+        let summary = line()
+            .gap_3()
+            .child(
+                line()
+                    .justify_center()
+                    .size(px(38.))
+                    .rounded(px(12.))
+                    .bg(ink.alpha(0.1))
+                    .flex_shrink_0()
+                    .when(checking && !cx.reduce_motion(), |v| {
+                        v.child(Spinner::new().small().color(ink))
+                    })
+                    .when(!checking || cx.reduce_motion(), |v| {
+                        v.child(icon(glyph, 19., ink))
+                    }),
+            )
+            .child(
+                stack()
+                    .gap_1()
+                    .flex_1()
+                    .min_w_0()
+                    .child(strong(status, 15., c.text))
+                    .child(text(self.check_message(), 12., c.muted)),
+            )
+            .child(check)
+            .when_some(new_version, |v, version| {
+                let url = updates::release_url(version);
+                let label = self.t("查看新版", "View release");
+                v.child(
+                    self.button(
+                        "view-upgrade",
+                        label,
+                        Some(I::ArrowUpRight),
+                        Tone::Primary,
+                        cx,
+                        move |_, _, cx| cx.open_url(&url),
+                    )
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .focusable()
+                    .tab_stop(true),
+                )
+            });
+        let hint = if !state.automatic {
+            self.t(
+                "已关闭自动检查，仅在你点击时查询。",
+                "Only check when you ask.",
+            )
+        } else if state.failure.is_some() {
+            self.t(
+                "检查失败后 6 小时重试，随时可以手动检查。",
+                "Retry in six hours after a failed check, or check now.",
+            )
+        } else {
+            self.t(
+                "首次引导结束 1 分钟后检查，之后每天一次。",
+                "Check a minute after the welcome tour, then daily.",
+            )
+        };
+        stack()
+            .gap(px(if self.short { 8. } else { 14. }))
+            .p(px(if self.short { 11. } else { 18. }))
+            .rounded(px(13.))
+            .border_1()
+            .border_color(c.line)
+            .flex_shrink_0()
+            .child(summary)
+            .when_some(state.failure.filter(|_| !checking), |v, error| {
+                v.child(text(self.release_error(error), 13., c.warn))
+            })
+            .when(self.releases.save_failed, |v| {
+                v.child(text(
+                    self.t(
+                        "更新设置或检查记录无法读写，请检查数据目录。",
+                        "Cannot read or save update preferences. Check your data folder.",
+                    ),
+                    12.,
+                    c.warn,
+                ))
+            })
+            .child(self.divider())
+            .child(
+                line()
+                    .gap_3()
+                    .child(
+                        stack()
+                            .flex_1()
+                            .gap_1()
+                            .child(strong(
+                                self.t("自动检查更新", "Check for updates automatically"),
+                                14.,
+                                c.text,
+                            ))
+                            .child(text(hint, 12., c.muted)),
+                    )
+                    .child(self.update_switch("automatic-release-check", cx)),
+            )
+    }
+
+    fn project_link(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        glyph: I,
+        url: String,
+        cx: &Cx,
+    ) -> impl IntoElement {
+        let c = self.c;
+        line()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |v| v.border_color(c.accent))
+            .h(px(if self.short { 34. } else { 48. }))
+            .px_3()
+            .gap_2()
+            .flex_1()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c.line)
+            .cursor_pointer()
+            .hover(move |v| v.bg(c.tint).border_color(c.highlight))
+            .active(|v| v.opacity(0.72))
+            .child(icon(glyph, 16., c.accent))
+            .child(text(label, 13., c.text))
+            .child(spacer())
+            .child(icon(I::ArrowUpRight, 14., c.muted))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+    }
+
+    fn show_release_notes(&mut self) {
+        let contents = if self.en() {
+            concat!(
+                "• Compare total and service CPU. Select CPU leaders to sample the busiest processes.\n\n",
+                "• Search results explain where a term matched. Select a failed hour on the dashboard to review events.\n\n",
+                "• Adjust the accent, list text size, density and motion in Settings."
+            ).to_owned()
+        } else {
+            include_str!(concat!(
+                "../../../docs/releases/v",
+                env!("CARGO_PKG_VERSION"),
+                ".md"
+            ))
+            .lines()
+            .skip(2)
+            .take_while(|line| !line.starts_with("## 安装"))
+            .map(|line| line.trim_start_matches("## "))
+            .collect::<Vec<_>>()
+            .join("\n")
+        };
+        let title = format!("{} · v{VERSION}", self.t("本版更新", "What's new"));
+        self.dialog = Some(Dialog::Info(title, contents));
+    }
+
+    pub(super) fn about_pane(&self, cx: &Cx) -> Div {
+        let c = self.c;
+        let elevation = match self.releases.elevated {
+            Some(true) => self.t("管理员权限", "Administrator"),
+            Some(false) => self.t("普通权限", "Standard user"),
+            None => self.t("权限未知", "Unknown privileges"),
+        };
+        let notes = self.t("本版更新", "What's new");
+        let heading = line()
+            .gap_3()
+            .p(px(if self.short { 10. } else { 18. }))
+            .rounded(px(13.))
+            .bg(c.tint)
+            .child(navigation::brand_icon(if self.short { 48. } else { 62. }))
+            .child(
+                stack()
+                    .gap_1()
+                    .flex_1()
+                    .min_w_0()
+                    .child(strong(self.t("WinOrdo · 时序", "WinOrdo"), 22., c.text))
+                    .child(text(
+                        format!("v{VERSION}  ·  Windows x64  ·  {elevation}"),
+                        13.,
+                        c.muted,
+                    )),
+            )
+            .child(
+                self.button(
+                    "about-changes",
+                    notes,
+                    Some(I::FileClock),
+                    Tone::Neutral,
+                    cx,
+                    |s, _, _| s.show_release_notes(),
+                )
+                .role(Role::Button)
+                .aria_label(notes)
+                .focusable()
+                .tab_stop(true),
+            );
+        let guide = if self.en() {
+            "docs/readme-en.md"
+        } else {
+            "docs/guide.md"
+        };
+        let links = line()
+            .gap_2()
+            .child(self.project_link(
+                "about-source",
+                self.t("项目主页", "Repository"),
+                I::Boxes,
+                PROJECT.into(),
+                cx,
+            ))
+            .child(self.project_link(
+                "about-guide",
+                self.t("使用指南", "User guide"),
+                I::ListChecks,
+                format!("{PROJECT}/blob/main/{guide}"),
+                cx,
+            ))
+            .child(self.project_link(
+                "about-issues",
+                self.t("问题反馈", "Feedback"),
+                I::CircleQuestionMark,
+                format!("{PROJECT}/issues"),
+                cx,
+            ));
+        let licensing = line()
+            .gap_2()
+            .child(self.project_link(
+                "about-history",
+                self.t("历史版本", "All releases"),
+                I::FileClock,
+                format!("{PROJECT}/releases"),
+                cx,
+            ))
+            .child(self.project_link(
+                "about-license",
+                "AGPL-3.0-only",
+                I::Shield,
+                format!("{PROJECT}/blob/main/LICENSE"),
+                cx,
+            ))
+            .child(self.project_link(
+                "about-libraries",
+                self.t("开源组件", "Components"),
+                I::Layers,
+                format!("{PROJECT}/blob/main/docs/development.md#工程与许可"),
+                cx,
+            ));
+        let privacy = self.t(
+            "仅向 GitHub 查询正式版号，不上传本机清单，不自动下载或安装。",
+            "Only checks the GitHub release tag. No inventory uploads or automatic installs.",
+        );
+        stack()
+            .gap(px(if self.short { 8. } else { 15. }))
+            .flex_shrink_0()
+            .child(heading)
+            .child(self.update_card(cx))
+            .child(self.note(I::ShieldCheck, privacy))
+            .child(links)
+            .child(licensing)
+            .when(!self.short, |v| {
+                v.child(text("© 2026 WinOrdo contributors", 12., c.subtle))
+            })
+    }
+}

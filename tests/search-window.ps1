@@ -1,0 +1,741 @@
+# Interactive Windows smoke test. Observe only the window we open, in memory.
+# Start on a normal desktop and leave the test window alone until it closes.
+param(
+    [string]$Exe = ".\target\release\winordo.exe",
+    [ValidateRange(1, 100)][int]$Rounds = 10,
+    [switch]$SkipGuide,
+    [switch]$MeasureFrames,
+    [switch]$MeasureNavigation,
+    [switch]$MeasureInteractions,
+    [switch]$CheckCpu,
+    [switch]$CheckSettings,
+    [switch]$MeasureSettings,
+    [switch]$ReducedMotion
+)
+$ErrorActionPreference = 'Stop'
+if ($MeasureInteractions -and ($MeasureNavigation -or $MeasureFrames -or $SkipGuide)) {
+    throw 'Run -MeasureInteractions separately from search and navigation tests.'
+}
+if (($CheckSettings -or $MeasureSettings) -and ($MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or ($CheckSettings -and ($MeasureSettings -or $ReducedMotion)))) {
+    throw 'Run the settings checks separately. Only -MeasureSettings takes -ReducedMotion.'
+}
+if ($CheckCpu -and ($CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
+    throw 'Run -CheckCpu separately from the other window tests.'
+}
+Add-Type -AssemblyName System.Drawing
+if (-not ("WinOrdoSearchTest" -as [type])) {
+    Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class WinOrdoSearchTest {
+    struct Rect { public int X,Y,W,H; }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect area);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", EntryPoint="PostMessageW", ExactSpelling=true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    static void Background(IntPtr h) {
+        // HWND_BOTTOM and SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
+        SetWindowPos(h,(IntPtr)1,0,0,0,0,0x13);
+        if (GetForegroundWindow()==h) throw new Exception("The test window unexpectedly has foreground focus.");
+    }
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr mode);
+
+    static IntPtr Window(Process child) {
+        child.Refresh();
+        if (child.HasExited) throw new Exception("WinOrdo exited early.");
+        var h = child.MainWindowHandle;
+        uint pid;
+        if (h == IntPtr.Zero || GetWindowThreadProcessId(h, out pid) == 0 || pid != child.Id)
+            throw new Exception("Expected a test window.");
+        return h;
+    }
+
+    static void Send(Process child, uint msg, int code, int pos) {
+        if (!PostMessage(Window(child), msg, (IntPtr)code, (IntPtr)pos))
+            throw new Exception("Failed to post input to the test window.");
+    }
+
+    static void Key(Process child, int code) {
+        Send(child, 0x100, code, 1);
+        Send(child, 0x101, code, 1);
+        Thread.Sleep(430);
+    }
+
+    static void WaitForWindow(Process child) {
+        for (int i = 0; i < 200; i++) {
+            child.Refresh();
+            if (child.HasExited || child.MainWindowHandle != IntPtr.Zero) break;
+            Thread.Sleep(50);
+        }
+        Background(Window(child));
+        Thread.Sleep(1200);
+    }
+
+    // Check the blue, violet and teal panels away from the logo, dial and satellites.
+    // The centre artwork can change independently of the current step.
+    static void CheckStep(Process child, int expected) {
+        var h = Window(child);
+        Rect r;
+        if (!GetClientRect(h, out r)) throw new Exception("Missing tour bounds.");
+        using (var frame = new Bitmap(r.W,r.H))
+        using (var graphics = Graphics.FromImage(frame)) {
+            var dc = graphics.GetHdc();
+            try {
+                if (!PrintWindow(h,dc,3)) throw new Exception("Could not observe the tour.");
+            } finally { graphics.ReleaseHdc(dc); }
+            double scale = GetDpiForWindow(h) / 96.0;
+            int x = r.W/2 - (int)((357 - 122 - 96) * scale);
+            int y = r.H/2 + (r.H/scale < 700 ? (int)(20 * scale) : 0);
+            int score = 0;
+            for (int dy = -20; dy <= 20; dy += 4)
+                for (int dx = -10; dx <= 10; dx += 2) {
+                    var p = frame.GetPixel(x+(int)(dx*scale),y+(int)(dy*scale));
+                    if (expected == 1 && p.B-p.R>70 && p.G-p.R>30) score++;
+                    if (expected == 2 && p.B-p.G>50 && p.G-p.R<25) score++;
+                    if (expected == 3 && p.G-p.R>60 && p.B-p.G<22) score++;
+                }
+            if (score<80) throw new Exception("Expected tour step " + expected + ", matched " + score + "/121.");
+        }
+    }
+
+    static void TourOption(Process child, bool density) {
+        var h = Window(child);
+        Rect r;
+        if (!GetClientRect(h,out r)) throw new Exception("Missing window.");
+        var scale=GetDpiForWindow(h)/96.0;
+        // Welcome tour is centred with a smaller bottom inset on short windows.
+        var dx=density ? 310 : 215;
+        // Motion lives on Welcome. The density switch sits under the three
+        // optional problem choices on Explore. Coordinates are relative to the panel centre.
+        var dy=(r.H/scale < 700 ? 20 : 0) + (density ? 112 : 104);
+        int pos = (r.W/2+(int)(dx*scale))+(r.H/2+(int)(dy*scale))*65536;
+        Send(child,0x200,0,pos);
+        Thread.Sleep(100);
+        Send(child,0x201,1,pos);
+        Thread.Sleep(50);
+        Send(child,0x202,0,pos);
+        Thread.Sleep(510);
+    }
+
+    public static void Tour(string path, bool skip) {
+        var start = new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute = false;
+        using (var child=Process.Start(start)) {
+            try {
+                WaitForWindow(child);
+                CheckStep(child,1);
+                if (skip) {
+                    Key(child,27);
+                } else {
+                    TourOption(child,false);
+                    Key(child,39);
+                    CheckStep(child,2);
+                    Key(child,37);
+                    CheckStep(child,1);
+                    Key(child,39);
+                    CheckStep(child,2);
+                    TourOption(child,true);
+                    Key(child,39);
+                    CheckStep(child,3);
+                    Key(child,13);
+                    Key(child,112);
+                    CheckStep(child,1);
+                    Key(child,27);
+                }
+            } finally {
+                if (!child.HasExited) {
+                    child.CloseMainWindow();
+                    if (!child.WaitForExit(6000)) throw new Exception("Tour did not close.");
+                }
+            }
+        }
+    }
+
+    // Count text contrast in the left part of the results, avoiding the
+    // title bar, row count, status bar, and centred empty-state message.
+    static int Ink(Process child, Bitmap frame, Graphics g) {
+        var dc = g.GetHdc();
+        try {
+            if (!PrintWindow(Window(child), dc, 3)) throw new Exception("PrintWindow failed.");
+        } finally { g.ReleaseHdc(dc); }
+        int score = 0;
+        for (int y = frame.Height*2/5; y < frame.Height*3/4; y += 5)
+            for (int x = frame.Width/12; x < frame.Width/3; x += 5)
+                if (Math.Abs(frame.GetPixel(x,y).G - frame.GetPixel(x,y+2).G) > 45) score++;
+        return score;
+    }
+
+    // PostMessage only queues input. One PrintWindow sample can still see
+    // the previous presentation when Windows delays a background redraw.
+    static double ObserveList(Process child, Bitmap frame, Graphics g, bool populated,
+                              int threshold, Stopwatch t) {
+        int score;
+        do {
+            score = Ink(child, frame, g);
+            if ((score > threshold) == populated)
+                return t.Elapsed.TotalMilliseconds;
+            Thread.Sleep(t.ElapsedMilliseconds > 200 ? 20 : 1);
+        } while (t.ElapsedMilliseconds < 2000);
+        throw new Exception(String.Format(
+            "Expected a {0} list within 2 s. Text contrast score {1}, threshold {2}.",
+            populated ? "populated" : "blank", score, threshold));
+    }
+
+    static double Change(Process child, Bitmap frame, Graphics g, int key, int threshold) {
+        Thread.Sleep(100);
+        var t = Stopwatch.StartNew();
+        if (key == '~') Send(child, 0x102, key, 1);
+        else {
+            Send(child, 0x100, key, 1);
+            Send(child, 0x101, key, 1);
+        }
+        return ObserveList(child, frame, g, key != '~', threshold, t);
+    }
+
+    static void Click(Process child, int x, int y) {
+        if (GetForegroundWindow()==Window(child)) throw new Exception("Test received foreground focus.");
+        int pos=x+y*65536;
+        Send(child,0x200,0,pos);
+        Thread.Sleep(55);
+        Send(child,0x201,1,pos);
+        Thread.Sleep(48);
+        Send(child,0x202,0,pos);
+        Thread.Sleep(450);
+    }
+
+    // Locate the light theme's solid blue root inside the diagram only.
+    // Measure its width to infer the current zoom. Read the window once,
+    // outside the timed transitions. No service names are collected.
+    static Point RootButton(Process child) {
+        var h=Window(child);
+        Rect r;
+        double scale=GetDpiForWindow(h)/96.0;
+        if (!GetClientRect(h,out r)) throw new Exception("Missing diagram bounds.");
+        using(var bmp=new Bitmap(r.W,r.H))
+        using(var g=Graphics.FromImage(bmp)) {
+            var dc=g.GetHdc();
+            try {
+                if(!PrintWindow(h,dc,3)) throw new Exception("Could not observe diagram.");
+            } finally { g.ReleaseHdc(dc); }
+            int left=r.W, top=r.H, right=0, bottom=0;
+            for (int x=(int)(225*scale);x<r.W-(int)(28*scale);x+=2) {
+                int count=0, lo=r.H, hi=0;
+                for(int y=(int)(205*scale);y<r.H-(int)(124*scale);y+=2){
+                    Color p=bmp.GetPixel(x,y);
+                    // The root is the only large, opaque blue area. Allow
+                    // palette tuning without hard-coding a single RGB value.
+                    if(p.B<160 || p.B-p.R<115 || p.B-p.G<75 || p.G-p.R<25) continue;
+                    count++;
+                    lo=Math.Min(lo,y);
+                    hi=Math.Max(hi,y);
+                }
+                if(count<14*scale) continue;
+                left=Math.Min(left,x);
+                right=Math.Max(right,x);
+                top=Math.Min(top,lo);
+                bottom=Math.Max(bottom,hi);
+            }
+            var width=right-left+2;
+            if(width<84*scale || width>215*scale || Math.Abs((bottom-top)*194.0/width-78)>9)
+                throw new Exception("Expected a visible service root. Check the local SCM inventory.");
+            var dx=Math.Max(15*scale,22.0*width/194);
+            return new Point(right+(int)Math.Round(dx),(top+bottom)/2);
+        }
+    }
+
+    public static void Interactions(string path,int rounds) {
+        var start=new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute=false;
+        start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
+        using(var child=Process.Start(start)) {
+            try {
+                WaitForWindow(child);
+                CheckStep(child,1);
+                for(int i=0;i<rounds;i++){
+                    Key(child,39); CheckStep(child,2);
+                    Key(child,39); CheckStep(child,3);
+                    Key(child,37); CheckStep(child,2);
+                    Key(child,37); CheckStep(child,1);
+                }
+                Key(child,27);
+                var h=Window(child);
+                Rect r;
+                double scale=GetDpiForWindow(h)/96.0;
+                if(!GetClientRect(h,out r) || r.W/scale<880 || r.H/scale<580)
+                    throw new Exception("This test requires at least 880 x 580 logical pixels.");
+                Click(child,(int)((r.W/scale<1000?330:501)*scale),(int)(73*scale));
+                Thread.Sleep(650);
+                var junction=RootButton(child);
+                // Intentionally keep the exact same pointer coordinates for
+                // collapse and reopen. A jumping toggle will fail this check.
+                for(int i=0;i<rounds*2;i++) Click(child,junction.X,junction.Y);
+            } finally {
+                if(!child.HasExited) {
+                    child.CloseMainWindow();
+                    if(!child.WaitForExit(6000)) throw new Exception("Could not close interaction test.");
+                }
+            }
+        }
+    }
+
+    // Compare small regions in our own window. Never persist screen data
+    // or return names, process identifiers or other inventory information.
+    static long Region(Process child, int x, int y, int width, int height, bool checkWhite = false) {
+        var h=Window(child);
+        Rect area;
+        if(!GetClientRect(h,out area)) throw new Exception("Missing test window.");
+        double dpi=GetDpiForWindow(h)/96.0;
+        using (var frame=new Bitmap(area.W,area.H))
+        using (var graphics=Graphics.FromImage(frame)) {
+            var dc=graphics.GetHdc();
+            try {
+                if(!PrintWindow(h,dc,3)) throw new Exception("Could not read the test window.");
+            } finally { graphics.ReleaseHdc(dc); }
+            long result=0;
+            for(int j=(int)(y*dpi); j<(int)((y+height)*dpi); j++)
+                for(int i=(int)(x*dpi); i<(int)((x+width)*dpi); i++) {
+                    int green=frame.GetPixel(i,j).G;
+                    if (checkWhite && green < 245) return 0;
+                    result=unchecked(result*31+green);
+                }
+            return checkWhite ? 1 : result;
+        }
+    }
+
+    static void ExpectFile(string file,string value) {
+        if(!System.IO.File.ReadAllText(file).Contains(value)) throw new Exception("Missing " + value);
+    }
+
+    // A background PrintWindow call can briefly see a transitional frame.
+    // Only compare two consecutive, identical presentations of the timestamp.
+    static long RefreshStamp(Process child) {
+        long last=0;
+        for(int i=0;i<20;i++) {
+            long current=Region(child,245,349,132,24);
+            if(current!=0 && current==last) return current;
+            last=current;
+            Thread.Sleep(75);
+        }
+        throw new Exception("The last refresh timestamp did not settle.");
+    }
+
+    static long WaitForRead(Process child, long previous, int timeoutMs) {
+        var timer=Stopwatch.StartNew();
+        do {
+            long current=RefreshStamp(child);
+            if(current!=previous) return current;
+            Thread.Sleep(125);
+        } while(timer.ElapsedMilliseconds<timeoutMs);
+        throw new Exception("The last refresh timestamp did not advance.");
+    }
+
+    static void SettingsControls(Process child, double dpi, string data) {
+        string config=System.IO.Path.Combine(data,"config.toml");
+        string prefs=System.IO.Path.Combine(data,"interface.toml");
+        string updates=System.IO.Path.Combine(data,"updates.toml");
+        Key(child,35); // End opens About.
+        Click(child,(int)(817*dpi),(int)(373*dpi));
+        ExpectFile(updates,"automatic = true");
+        Click(child,(int)(817*dpi),(int)(373*dpi));
+        ExpectFile(updates,"automatic = false");
+        Key(child,36);
+        Click(child,(int)(91*dpi),(int)(260*dpi));
+        long initial=Region(child,260,380,180,50);
+        Click(child,(int)(740*dpi),(int)(221*dpi));
+        ExpectFile(prefs,"reduced_motion = true");
+        if(initial==Region(child,260,380,180,50)) throw new Exception("The motion preview did not change.");
+        Key(child,13);
+        if(initial!=Region(child,260,380,180,50)) throw new Exception("Enter did not switch the preview back.");
+        Key(child,37);
+        ExpectFile(prefs,"reduced_motion = false");
+        Key(child,37);
+        if(System.IO.File.ReadAllText(prefs).Contains("reduced_motion")) throw new Exception("System motion override remained.");
+        Key(child,39);
+        Key(child,40);
+        Click(child,(int)(541*dpi),(int)(251*dpi));
+        ExpectFile(config,"refresh_seconds = 30");
+        // A read-only temporary config must not advance the active selection.
+        System.IO.File.SetAttributes(config,System.IO.FileAttributes.ReadOnly);
+        try {
+            Key(child,39);
+            ExpectFile(config,"refresh_seconds = 30");
+            Key(child,27);
+        } finally {
+            System.IO.File.SetAttributes(config,System.IO.FileAttributes.Normal);
+        }
+        Key(child,37);
+        ExpectFile(config,"refresh_seconds = 15");
+        Thread.Sleep(4750);
+        long first=RefreshStamp(child);
+        var sinceF5=Stopwatch.StartNew();
+        Key(child,116);
+        long manual=WaitForRead(child,first,4000);
+        // The old deadline is about 10 s after F5. The new deadline cannot
+        // be earlier than 15 s after F5, even when the machine is busy.
+        while(sinceF5.ElapsedMilliseconds<13000) Thread.Sleep(100);
+        if(RefreshStamp(child)!=manual) throw new Exception("Old timer fired after F5.");
+        WaitForRead(child,manual,8000);
+        // Give the read time to finish and a new period to start.
+        Thread.Sleep(900);
+        Click(child,(int)(294*dpi),(int)(250*dpi));
+        ExpectFile(config,"refresh_seconds = 0");
+        long stopped=RefreshStamp(child);
+        Thread.Sleep(16800);
+        if(stopped!=RefreshStamp(child)) throw new Exception("Manual mode failed to cancel a scheduled read.");
+        Click(child,(int)(773*dpi),(int)(417*dpi));
+        WaitForRead(child,stopped,4000);
+        Key(child,112);
+        CheckStep(child,1);
+        Key(child,27);
+        Key(child,39);
+        ExpectFile(config,"refresh_seconds = 15");
+        Key(child,37);
+        ExpectFile(config,"refresh_seconds = 0");
+        Key(child,36); // Home returns to Appearance.
+        string looks=System.IO.Path.Combine(data,"appearance.toml");
+        long theme=Region(child,270,245,120,28);
+        Click(child,(int)(782*dpi),(int)(345*dpi));
+        ExpectFile(looks,"accent = \"lagoon\"");
+        if(theme==Region(child,270,245,120,28)) throw new Exception("The theme sample did not adopt the accent.");
+        Click(child,(int)(775*dpi),(int)(451*dpi));
+        ExpectFile(looks,"large_rows = true");
+        ExpectFile(looks,"accent = \"lagoon\"");
+        System.IO.File.SetAttributes(looks,System.IO.FileAttributes.ReadOnly);
+        try {
+            Click(child,(int)(736*dpi),(int)(345*dpi));
+            ExpectFile(looks,"accent = \"lagoon\"");
+            Key(child,27);
+        } finally {
+            System.IO.File.SetAttributes(looks,System.IO.FileAttributes.Normal);
+        }
+        // Saving the next setting also verifies that the failed swatch did
+        // not change the in-memory preference.
+        Click(child,(int)(651*dpi),(int)(451*dpi));
+        ExpectFile(looks,"large_rows = false");
+        ExpectFile(looks,"accent = \"lagoon\"");
+        ExpectFile(prefs,"reduced_motion = false");
+    }
+
+    // Exercise the short-window layout without depending on specific CPU values.
+    // Pin the top readings before filtering. Background sampling continues.
+    public static double CheckCpu(string path) {
+        var start = new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute = false;
+        using (var child = Process.Start(start)) {
+            try {
+                WaitForWindow(child);
+                var h = Window(child);
+                double dpi = GetDpiForWindow(h)/96.0;
+                if (!SetWindowPos(h,(IntPtr)1,0,0,(int)(880*dpi),(int)(590*dpi),0x12))
+                    throw new Exception("Cannot resize CPU test window.");
+                Thread.Sleep(450);
+                Rect area;
+                if (!GetClientRect(h,out area)||Math.Abs(area.W/dpi-880)>8||Math.Abs(area.H/dpi-590)>8)
+                    throw new Exception("Requires room for 880 by 590 logical pixels.");
+                Action<int,int> click = (x,y) => {
+                    Click(child,(int)(x*dpi),(int)(y*dpi));
+                    Send(child,0x200,0,(int)(4*dpi)+(int)(110*dpi)*65536);
+                    Thread.Sleep(230);
+                };
+                click(121,73); // Services
+                click(807,122); // Service usage
+                Thread.Sleep(3400);
+                long inactive = Region(child,45,158,70,20);
+                click(104,168); // Switch from service CPU to system CPU
+                long active = Region(child,45,158,70,20);
+                if (active==inactive) throw new Exception("CPU scope did not change.");
+                long live = Region(child,741,158,91,20);
+                click(815,277); // Pause
+                if (live==Region(child,741,158,91,20)) throw new Exception("No selected timestamp.");
+                long pinned = Region(child,32,156,670,25);
+                long filter = Region(child,177,265,70,20);
+                click(218,275); // Shared only
+                if (filter==Region(child,177,265,70,20)) throw new Exception("Filter did not change.");
+                if (pinned!=Region(child,32,156,670,25)) throw new Exception("Filter changed the top readings.");
+                Thread.Sleep(3400);
+                if (pinned!=Region(child,32,156,670,25)) throw new Exception("Paused readings advanced.");
+                click(803,277); // Live
+                if (live!=Region(child,741,158,91,20)) throw new Exception("Live action did not return.");
+                click(786,169); // Start a one-off comparison
+                if (active==Region(child,45,158,70,20)) throw new Exception("Missing CPU overlay.");
+                Key(child,27);
+                Thread.Sleep(3200);
+                if (active!=Region(child,45,158,70,20)) throw new Exception("Cancelled comparison reappeared.");
+                click(786,169);
+                // Keep the observation inside the countdown, outside entrance and exit animations.
+                child.Refresh();
+                var before = child.TotalProcessorTime;
+                var watch = Stopwatch.StartNew();
+                Thread.Sleep(2100);
+                child.Refresh();
+                double usage = (child.TotalProcessorTime-before).TotalMilliseconds*100 /
+                    (watch.Elapsed.TotalMilliseconds*Environment.ProcessorCount);
+                Thread.Sleep(1100);
+                // A result has a tall light panel. A progress or error dialog is much shorter.
+                if (active==Region(child,45,158,70,20)||Region(child,132,184,6,6,true)!=1)
+                    throw new Exception("Expected a CPU ranking.");
+                Key(child,27);
+                if (active!=Region(child,45,158,70,20)) throw new Exception("Could not close CPU results.");
+                return usage;
+            } finally {
+                if (!child.HasExited) {
+                    child.CloseMainWindow();
+                    if (!child.WaitForExit(6000)) throw new Exception("Could not close CPU test.");
+                }
+            }
+        }
+    }
+
+    public static void Settings(string path,int rounds,bool measure) {
+        var start=new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute=false;
+        if(measure) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
+        using(var child=Process.Start(start)){
+            try {
+                WaitForWindow(child);
+                var h=Window(child);
+                double dpi=GetDpiForWindow(h)/96.0;
+                if(!SetWindowPos(h,(IntPtr)1,0,0,(int)(880*dpi),(int)(590*dpi),0x12))
+                    throw new Exception("Could not resize settings window.");
+                Thread.Sleep(450);
+                Rect area;
+                if(!GetClientRect(h,out area)||Math.Abs(area.W/dpi-880)>8||Math.Abs(area.H/dpi-590)>8)
+                    throw new Exception("Requires a desktop with room for 880 by 590 logical pixels.");
+                Click(child,(int)(840*dpi),(int)(74*dpi));
+                if(measure) {
+                    for(int i=0;i<rounds;i++) {
+                        foreach(int k in new[]{40,40,40,40,40,38,38,38,38,38}) Key(child,k);
+                    }
+                } else {
+                    SettingsControls(child,dpi,System.IO.Path.Combine(start.WorkingDirectory,"winordo-data"));
+                }
+            } finally {
+                if(!child.HasExited){
+                    child.CloseMainWindow();
+                    if(!child.WaitForExit(6000)) throw new Exception("Could not close settings test.");
+                }
+            }
+        }
+    }
+
+    public static void Navigation(string path,int rounds) {
+        var start=new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute=false;
+        start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
+        using(var child=Process.Start(start)){
+            try {
+                WaitForWindow(child);
+                var h=Window(child);
+                Rect area;
+                double dpi=GetDpiForWindow(h)/96.0;
+                if(!GetClientRect(h,out area) || area.W/dpi < 800)
+                    throw new Exception("Navigation requires 800 logical pixels.");
+                // Only the read-only top navigation strip of this isolated
+                // process. Never send keys to the foreground window.
+                var tabs=area.W/dpi<1000 ? new[]{118,189,330,399,46}:new[]{188,305,501,605,71};
+                for(int i=0;i<rounds;i++){
+                    foreach(int x in tabs){
+                        if(GetForegroundWindow()==h) throw new Exception("Test received foreground focus.");
+                        int pos=(int)(x*dpi)+(int)(73*dpi)*65536;
+                        Send(child,0x200,0,pos);
+                        Thread.Sleep(70);
+                        Send(child,0x201,1,pos);
+                        Thread.Sleep(48);
+                        Send(child,0x202,0,pos);
+                        Thread.Sleep(390);
+                    }
+                }
+            } finally {
+                if(!child.HasExited){
+                    child.CloseMainWindow();
+                    if(!child.WaitForExit(6000))throw new Exception("Could not close navigation test.");
+                }
+            }
+        }
+    }
+
+    public static double[] Run(string path, int rounds, bool frames) {
+        var start = new ProcessStartInfo(path,"--no-activate");
+        if (frames) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
+        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute = false;
+        using (var child = Process.Start(start)) {
+            try {
+                WaitForWindow(child);
+                Thread.Sleep(800);
+                var h = Window(child);
+                Rect area;
+                if (!GetClientRect(h, out area) || area.W < 600 || area.H < 400)
+                    throw new Exception("The window is too small to sample.");
+                int pos = area.W / 2 + (int)(26 * GetDpiForWindow(h) / 96) * 65536;
+                Send(child, 0x200, 0, pos);
+                Send(child, 0x201, 1, pos);
+                Thread.Sleep(50);
+                Send(child, 0x202, 0, pos);
+                Thread.Sleep(120);
+                foreach (char c in "windows") Send(child, 0x102, c, 1);
+                Thread.Sleep(500);
+                using (var frame = new Bitmap(area.W, area.H))
+                using (var graphics = Graphics.FromImage(frame)) {
+                    int baseline = Ink(child, frame, graphics);
+                    if (baseline < 12) throw new Exception("No readable Windows results.");
+                    int threshold = baseline / 5;
+                    if (frames) {
+                        // Do not block presentation with PrintWindow during
+                        // the measured input burst. Verify the result at the end.
+                        for (int i=0; i<rounds; i++) {
+                            Send(child,0x102,'~',1);
+                            Thread.Sleep(111);
+                            Send(child,0x100,8,1);
+                            Send(child,0x101,8,1);
+                            Thread.Sleep(111);
+                        }
+                        ObserveList(child,frame,graphics,true,threshold,Stopwatch.StartNew());
+                        var last = Stopwatch.StartNew();
+                        Send(child,0x102,'~',1);
+                        Thread.Sleep(220);
+                        ObserveList(child,frame,graphics,false,threshold,last);
+                        Key(child,27);
+                        ObserveList(child,frame,graphics,true,threshold,Stopwatch.StartNew());
+                        return null;
+                    }
+                    var samples = new List<double>();
+                    for (int i = 0; i < rounds; i++) {
+                        samples.Add(Change(child, frame, graphics, '~', threshold));
+                        samples.Add(Change(child, frame, graphics, 8, threshold));
+                    }
+                    Change(child, frame, graphics, '~', threshold);
+                    double escape = Change(child, frame, graphics, 27, threshold);
+                    samples.Sort();
+                    return new double[] {samples[samples.Count/2],
+                        samples[(int)Math.Ceiling(samples.Count*0.95)-1], escape};
+                }
+            } finally {
+                if (!child.HasExited) {
+                    child.CloseMainWindow();
+                    child.WaitForExit(5000);
+                }
+            }
+        }
+    }
+}
+'@
+}
+$app = Get-Item -LiteralPath $Exe
+if ($app.VersionInfo.ProductName -ne 'WinOrdo') { throw "Expected a WinOrdo build." }
+# Launch the executable in an empty, uniquely named folder. The current
+# portable preferences and SQLite history are outside the test directory.
+$root = Join-Path ([IO.Path]::GetTempPath()) ("WinOrdo-test-" + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $root
+$previous = [WinOrdoSearchTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
+try {
+    $file = Join-Path $root 'WinOrdo.exe'
+    $data = Join-Path $root 'winordo-data'
+    $prefs = Join-Path $data 'interface.toml'
+    # Keep isolated UI tests offline, even when a long test spans the first minute.
+    $null = New-Item -ItemType Directory -Path $data
+    Set-Content -LiteralPath (Join-Path $data 'updates.toml') -Encoding Ascii -Value 'automatic = false'
+    Copy-Item -LiteralPath $app.FullName -Destination $file
+    if ($CheckCpu -or $CheckSettings -or $MeasureSettings) {
+        $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
+        Set-Content -LiteralPath $prefs -Encoding Ascii -Value @('guide_completed = true', ("reduced_motion = " + $value))
+        Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'refresh_seconds = 0')
+    } elseif ($MeasureInteractions) {
+        $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
+        Set-Content -LiteralPath $prefs -Encoding Ascii -Value ("reduced_motion = " + $value)
+        Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value 'theme = "light"'
+    } elseif ($SkipGuide -or $MeasureNavigation) {
+        Set-Content -LiteralPath $prefs -Encoding Ascii -Value 'guide_completed = true'
+    } else {
+        [WinOrdoSearchTest]::Tour($file, $true)
+        if ((Get-Content -LiteralPath $prefs -Raw) -notmatch 'guide_completed = true') {
+            throw 'Skipping the welcome tour did not persist.'
+        }
+        Remove-Item -LiteralPath $prefs
+        [WinOrdoSearchTest]::Tour($file, $false)
+        $content = Get-Content -LiteralPath $prefs -Raw
+        if ($content -notmatch 'guide_completed = true' -or $content -notmatch 'dense_rows = true' -or $content -notmatch 'reduced_motion = false') {
+            throw 'Welcome tour did not save the selection and finish by keyboard.'
+        }
+    }
+    if ($CheckCpu) {
+        $cpu = [WinOrdoSearchTest]::CheckCpu($file)
+    } elseif ($CheckSettings -or $MeasureSettings) {
+        [WinOrdoSearchTest]::Settings($file, $Rounds, $MeasureSettings.IsPresent)
+    } elseif ($MeasureInteractions) {
+        [WinOrdoSearchTest]::Interactions($file, $Rounds)
+    } elseif ($MeasureNavigation) {
+        $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
+        Add-Content -LiteralPath $prefs -Encoding Ascii -Value ("reduced_motion = " + $value)
+        [WinOrdoSearchTest]::Navigation($file, $Rounds)
+    } else {
+        $metrics = [WinOrdoSearchTest]::Run($file, $Rounds, $MeasureFrames.IsPresent)
+    }
+    if (Test-Path -LiteralPath (Join-Path $data 'history.sqlite3')) {
+        throw 'Navigation unexpectedly created a history database.'
+    }
+    if ($CheckCpu) {
+        [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
+    } elseif ($CheckSettings) {
+        [pscustomobject]@{ Preview=$true; Keyboard=$true; FailedSave=$true; F5=$true; AutoRefresh=$true; Manual=$true; Replay=$true; Accent=$true; ListText=$true }
+    } elseif ($MeasureFrames -or $MeasureNavigation -or $MeasureInteractions -or $MeasureSettings) {
+        $report = Join-Path $data 'frame-metrics.json'
+        if (!(Test-Path -LiteralPath $report)) { throw 'Build the test EXE with --features frame-metrics.' }
+        $summary = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+        if ($summary.DrawFrames -lt 2 -or $summary.InputFrames -lt 1) { throw 'Missing GPUI metrics.' }
+        if ($MeasureInteractions -or $MeasureSettings) {
+            $expected = if ($MeasureSettings) { @{Settings = 10*$Rounds} } else { @{Guide = 2+4*$Rounds; Branches = 2*$Rounds} }
+            foreach ($key in $expected.Keys) {
+                $result = $summary.$key
+                if ($result.Started -ne $expected[$key] -or $result.Completed -ne $expected[$key]) {
+                    throw "$key did not complete every interaction. Recorded $($result.Completed) of $($expected[$key])."
+                }
+                if ($ReducedMotion -and $result.Frames -ne $result.Completed) {
+                    throw "$key should finish in one reduced-motion frame."
+                }
+                if (!$ReducedMotion -and $result.IntermediateFrames -lt $result.Completed) {
+                    throw "$key had too few intermediate frames."
+                }
+            }
+        }
+        if ($MeasureNavigation) {
+            if ($summary.PageChanges -ne 5*$Rounds -or $summary.CompletedChanges -ne 5*$Rounds) {
+                throw "Top navigation did not complete every transition."
+            }
+            if ($ReducedMotion -and $summary.TransitionFrames -ne $summary.CompletedChanges) {
+                throw "Reduced-motion transitions should finish in one frame."
+            }
+            if (!$ReducedMotion -and $summary.IntermediateFrames -lt $summary.CompletedChanges) {
+                throw "Expected an animated transition between pages."
+            }
+        }
+        $summary
+    } else {
+        [pscustomobject]@{
+            GuideTested = -not $SkipGuide
+            Samples = 2 * $Rounds
+            InputToObservedListP50Ms = [Math]::Round($metrics[0], 1)
+            InputToObservedListP95Ms = [Math]::Round($metrics[1], 1)
+            EscRestoredResultsMs = [Math]::Round($metrics[2], 1)
+        }
+    }
+} finally {
+    if ($previous -ne [IntPtr]::Zero) {
+        $null = [WinOrdoSearchTest]::SetThreadDpiAwarenessContext($previous)
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
