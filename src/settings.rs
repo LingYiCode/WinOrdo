@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -70,7 +70,13 @@ pub(crate) fn read_settings<T: DeserializeOwned + Default>(dir: &Path, name: &st
     }
 }
 
-fn backup_invalid(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+// Never truncate or clean up a backup or temporary file left by another save.
+fn with_new_file(
+    dir: &Path,
+    stem: &str,
+    extension: &str,
+    write: impl FnOnce(fs::File, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut create = fs::OpenOptions::new();
     create.write(true).create_new(true);
     #[cfg(unix)]
@@ -78,24 +84,23 @@ fn backup_invalid(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         create.mode(0o600);
     }
-    let mut path = dir.join(format!("{name}.invalid.bak"));
+    let mut path = dir.join(format!("{stem}.{extension}"));
     let mut number = 0;
-    let mut file = loop {
+    let file = loop {
         match create.open(&path) {
             Ok(file) => break file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists && path.is_file() => {
                 number += 1;
-                path.set_file_name(format!("{name}.invalid.{number}.bak"));
+                path.set_file_name(format!("{stem}.{number}.{extension}"));
             }
             Err(e) => return Err(e),
         }
     };
-    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
-        drop(file);
+    let result = write(file, &path);
+    if result.is_err() {
         let _ = fs::remove_file(path);
-        return Err(error);
     }
-    Ok(())
+    result
 }
 
 pub(crate) fn write_settings<T: Serialize + DeserializeOwned>(
@@ -120,19 +125,22 @@ fn write_validated_settings<T: Serialize + DeserializeOwned>(
     match fs::read(&path) {
         Ok(bytes) => {
             if !toml::from_slice::<T>(&bytes).is_ok_and(|old| validate(&old).is_ok()) {
-                backup_invalid(dir, name, &bytes)
-                    .with_context(|| format!("Cannot back up invalid {name}"))?;
+                with_new_file(dir, &format!("{name}.invalid"), "bak", |mut file, _| {
+                    file.write_all(&bytes)?;
+                    file.sync_all()
+                })
+                .with_context(|| format!("Cannot back up invalid {name}"))?;
             }
         }
         Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => {}
         Err(e) => return Err(e).with_context(|| format!("Cannot read {name} before saving")),
     }
-    let temp = dir.join(format!(".{name}-{}.tmp", std::process::id()));
-    fs::write(&temp, contents)?;
-    if let Err(error) = fs::rename(&temp, path) {
-        let _ = fs::remove_file(temp);
-        return Err(error.into());
-    }
+    let stem = format!(".{name}-{}", std::process::id());
+    with_new_file(dir, &stem, "tmp", |mut file, temp| {
+        file.write_all(contents.as_bytes())?;
+        drop(file);
+        fs::rename(temp, path)
+    })?;
     Ok(())
 }
 
@@ -200,6 +208,19 @@ pub fn data_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_write_cleans_up_the_partial_file() {
+        let stem = format!(".winordo-test-{}", std::process::id());
+        let mut created = None;
+        let result = with_new_file(&std::env::temp_dir(), &stem, "tmp", |mut file, path| {
+            file.write_all(b"partial")?;
+            created = Some(path.to_owned());
+            Err(io::Error::other("simulated write failure"))
+        });
+        assert!(result.is_err());
+        assert!(!created.unwrap().try_exists().unwrap());
+    }
 
     #[test]
     fn unsupported_refresh_interval_retains_its_type_and_diagnostic() {

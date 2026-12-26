@@ -414,6 +414,51 @@ fn portable_preferences_round_trip_and_reject_invalid_refresh_intervals() {
 }
 
 #[test]
+fn saving_preferences_leaves_existing_temporary_files_untouched() {
+    let dir = Temporary::new();
+    let stem = format!(".config.toml-{}", std::process::id());
+    let old = dir.0.join(format!("{stem}.tmp"));
+    let numbered = dir.0.join(format!("{stem}.1.tmp"));
+    fs::write(&old, b"first").unwrap();
+    fs::write(&numbered, b"second").unwrap();
+    let prefs = Preferences::default();
+    prefs.save(&dir.0).unwrap();
+    assert_eq!(Preferences::load(&dir.0).unwrap(), prefs);
+    assert_eq!(fs::read(&old).unwrap(), b"first");
+    assert_eq!(fs::read(&numbered).unwrap(), b"second");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 3);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = dir.0.join("config.toml").metadata().unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o077, 0);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn read_only_preferences_keep_the_original_without_new_temporary_files() {
+    let dir = Temporary::new();
+    let path = dir.0.join("config.toml");
+    let old = dir
+        .0
+        .join(format!(".config.toml-{}.tmp", std::process::id()));
+    fs::write(&old, b"existing").unwrap();
+    let original = b"theme = 'dark'";
+    fs::write(&path, original).unwrap();
+    let permissions = path.metadata().unwrap().permissions();
+    let mut protected = permissions.clone();
+    protected.set_readonly(true);
+    fs::set_permissions(&path, protected).unwrap();
+    let result = Preferences::default().save(&dir.0);
+    fs::set_permissions(&path, permissions).unwrap();
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(&old).unwrap(), b"existing");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
 fn saving_replacement_settings_preserves_each_rejected_file_byte_for_byte() {
     let dir = Temporary::new();
     let originals: [(&str, &[u8]); 4] = [
