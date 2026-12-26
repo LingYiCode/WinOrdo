@@ -1048,7 +1048,7 @@ impl Render for Shell {
                     stack()
                         .absolute()
                         .inset_0()
-                        .when(self.dialog.is_some(), |el| el.child(self.overlay(cx)))
+                        .when(self.dialog.is_some(), |el| self.with_dialog(el, window, cx))
                         .when_some(self.guide.as_ref(), |el, tour| {
                             el.child(self.guide_overlay(tour, cx))
                         })

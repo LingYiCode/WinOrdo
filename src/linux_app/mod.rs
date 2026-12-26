@@ -486,15 +486,7 @@ impl Desktop {
                 "enter" | "space" if !e.is_held => self.cancel(window, cx),
                 "escape" => self.cancel(window, cx),
                 _ => {
-                    let scroll = &self.confirmation_scroll;
-                    let mut offset = scroll.offset();
-                    offset.y = confirmation_offset(
-                        key.key.as_str(),
-                        offset.y,
-                        scroll.max_offset().y,
-                        scroll.bounds().size.height,
-                    );
-                    scroll.set_offset(offset);
+                    scroll_dialog_body(&self.confirmation_scroll, &key.key);
                 }
             }
             window.prevent_default();
@@ -541,41 +533,9 @@ impl Desktop {
     }
 }
 
-fn confirmation_offset(
-    key: &str,
-    offset: gpui::Pixels,
-    limit: gpui::Pixels,
-    height: gpui::Pixels,
-) -> gpui::Pixels {
-    let line = px(design::BODY + design::LEADING);
-    let page = (height - line).max(line);
-    match key {
-        "up" => offset + line,
-        "down" => offset - line,
-        "pageup" => offset + page,
-        "pagedown" => offset - page,
-        "home" => px(0.),
-        "end" => -limit,
-        _ => offset,
-    }
-    .clamp(-limit, px(0.))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn long_confirmation_scroll_reaches_the_last_line_and_stops_at_both_ends() {
-        let scroll = |key, offset| confirmation_offset(key, offset, px(72.), px(243.));
-        let bottom = scroll("pagedown", px(0.));
-        assert_eq!(bottom, px(-72.));
-        assert_eq!(scroll("down", bottom), bottom);
-        assert_eq!(scroll("pageup", bottom), px(0.));
-        assert_eq!(scroll("end", px(0.)), bottom);
-        assert_eq!(scroll("home", bottom), px(0.));
-        assert_eq!(scroll("tab", bottom), bottom);
-    }
 
     #[test]
     fn settings_fallback_warns_only_on_errors_and_save_preserves_action_feedback() {

@@ -35,6 +35,21 @@ pub(super) enum Dialog {
     },
 }
 
+impl Dialog {
+    fn reading_id(&self) -> Option<&'static str> {
+        match self {
+            Self::Info(..) => Some("info-scroll"),
+            Self::Event(..) => Some("event-scroll"),
+            Self::CpuRanking(_) => Some("ranking-scroll"),
+            Self::Review { .. } => Some("review-scroll"),
+            Self::Import(_) => Some("import-scroll"),
+            Self::Edit(_) | Self::CheckingCpu { .. } | Self::Working | Self::Applying { .. } => {
+                None
+            }
+        }
+    }
+}
+
 // Keep the action in the confirmation explicit, including when restoring
 // a snapshot involves deleting a task or disabling a service.
 fn review_action(action: &Action, restoring: bool) -> (&'static str, bool) {
@@ -694,7 +709,30 @@ impl Shell {
         });
     }
 
-    pub(super) fn overlay(&self, cx: &Cx) -> Div {
+    pub(super) fn with_dialog(&self, layer: Div, window: &mut Window, cx: &mut Cx) -> Div {
+        // The focus trap or a footer button owns focus, not the scroll area.
+        // Keyed state expires when the document closes or returns to an editor.
+        let scroll = self.dialog.as_ref().and_then(Dialog::reading_id).map(|id| {
+            window
+                .use_keyed_state(id, cx, |_, _| gpui::ScrollHandle::new())
+                .read(cx)
+                .clone()
+        });
+        layer
+            .child(self.overlay(scroll.as_ref(), cx))
+            .when_some(scroll, |layer, scroll| {
+                layer.capture_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, w, cx| {
+                    let key = &e.keystroke;
+                    if !key.modifiers.modified() && scroll_dialog_body(&scroll, &key.key) {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+            })
+    }
+
+    fn overlay(&self, scroll: Option<&gpui::ScrollHandle>, cx: &Cx) -> Div {
         let c = self.c;
         let mut buttons = line().justify_end().gap_2().flex_shrink_0();
         let dialog = self.dialog.as_ref().unwrap();
@@ -955,6 +993,22 @@ impl Shell {
                         .rounded_md(),
                 )
             });
+        let body = stack().pr_2().child(content.flex_shrink_0());
+        let body = if let Some(scroll) = scroll {
+            stack()
+                .relative()
+                .child(
+                    body.id("reading-body")
+                        .overflow_y_scroll()
+                        .track_scroll(scroll),
+                )
+                .vertical_scrollbar(scroll)
+                .into_any_element()
+        } else {
+            body.overflow_y_scrollbar()
+                .id("dialog-body")
+                .into_any_element()
+        };
         div()
             .absolute()
             .inset_0()
@@ -973,17 +1027,7 @@ impl Shell {
                     .gap_4()
                     .shadow_xl()
                     .child(heading)
-                    .child(
-                        stack()
-                            .overflow_y_scrollbar()
-                            .id(if matches!(dialog, Dialog::Review { .. }) {
-                                "review-body"
-                            } else {
-                                "dialog-body"
-                            })
-                            .pr_2()
-                            .child(content.flex_shrink_0()),
-                    )
+                    .child(body)
                     .child(buttons)
                     .with_animation(
                         "dialog-show",
@@ -1149,6 +1193,20 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_and_message_scroll_positions_are_independent() {
+        let review = Dialog::Review {
+            plans: vec![],
+            skipped: vec![],
+            editor: None,
+        };
+        let message = Dialog::Info(String::new(), String::new());
+        assert!(review.reading_id().is_some());
+        assert!(message.reading_id().is_some());
+        assert_ne!(review.reading_id(), message.reading_id());
+        assert!(Dialog::Working.reading_id().is_none());
+    }
 
     #[test]
     fn confirmation_names_the_operation_and_preserves_disruption_warnings() {

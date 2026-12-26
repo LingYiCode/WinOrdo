@@ -83,6 +83,42 @@ pub fn truncate_identifier(label: Div) -> Div {
         .whitespace_nowrap()
         .text_ellipsis_middle()
 }
+
+pub fn scroll_dialog_body(scroll: &gpui::ScrollHandle, key: &str) -> bool {
+    let mut offset = scroll.offset();
+    let Some(y) = dialog_offset(
+        key,
+        offset.y,
+        scroll.max_offset().y,
+        scroll.bounds().size.height,
+    ) else {
+        return false;
+    };
+    offset.y = y;
+    scroll.set_offset(offset);
+    true
+}
+
+fn dialog_offset(
+    key: &str,
+    offset: gpui::Pixels,
+    limit: gpui::Pixels,
+    height: gpui::Pixels,
+) -> Option<gpui::Pixels> {
+    let line = px(design::BODY + design::LEADING);
+    let page = (height - line).max(line);
+    let y = match key {
+        "up" => offset + line,
+        "down" => offset - line,
+        "pageup" => offset + page,
+        "pagedown" => offset - page,
+        "home" => px(0.),
+        "end" => -limit,
+        _ => return None,
+    };
+    Some(y.clamp(-limit, px(0.)))
+}
+
 pub fn dot(color: Hsla) -> Div {
     div().size(px(7.)).rounded_full().bg(color).flex_shrink_0()
 }
@@ -101,4 +137,31 @@ pub fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
                 .bg(color),
         )
         .child(text(label, design::CAPTION, color).whitespace_nowrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_confirmation_scroll_reaches_the_last_line_and_stops_at_both_ends() {
+        let scroll = |key, offset| dialog_offset(key, offset, px(72.), px(243.)).unwrap();
+        let bottom = scroll("pagedown", px(0.));
+        assert_eq!(bottom, px(-72.));
+        assert_eq!(scroll("down", bottom), bottom);
+        assert_eq!(scroll("pageup", bottom), px(0.));
+        assert_eq!(scroll("end", px(0.)), bottom);
+        assert_eq!(scroll("home", bottom), px(0.));
+    }
+
+    #[test]
+    fn reading_keys_overlap_one_line_and_leave_modal_controls_alone() {
+        let scroll = |key, offset| dialog_offset(key, offset, px(820.), px(250.));
+        let next = scroll("pagedown", px(0.)).unwrap();
+        assert_eq!(scroll("down", next), Some(px(-250.)));
+        assert_eq!(scroll("pageup", next), Some(px(0.)));
+        for key in ["enter", "space", "escape", "tab", "left", "right"] {
+            assert_eq!(scroll(key, next), None);
+        }
+    }
 }
