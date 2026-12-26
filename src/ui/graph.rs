@@ -31,6 +31,18 @@ fn sidebar_width(compact: bool) -> f32 {
     if compact { 186. } else { 226. }
 }
 
+fn keep_control_focus(keyboard: bool, can_repeat: bool) -> bool {
+    keyboard && can_repeat
+}
+
+fn adjacent_page(page: usize, pages: usize, forward: bool) -> Option<usize> {
+    if forward {
+        page.checked_add(1).filter(|&next| next < pages)
+    } else {
+        page.checked_sub(1)
+    }
+}
+
 /// Before the first prepaint, fit the graph to the current theme and window.
 fn initial_canvas_size(window: &Window, compact: bool, short: bool) -> gpui::Size<Pixels> {
     let outer = window.viewport_size();
@@ -135,27 +147,34 @@ impl Diagram {
         self.focus = Some(name.to_owned());
     }
 
+    // The rendered scale catches up to a manual step on the next frame.
+    fn target_zoom(&self) -> f32 {
+        self.manual.unwrap_or(self.zoom)
+    }
+
     fn can_magnify(&self, increase: bool) -> bool {
-        self.zoom > 0.
+        let zoom = self.target_zoom();
+        zoom > 0.
             && if increase {
-                self.zoom < MAX_ZOOM
+                zoom < MAX_ZOOM
             } else {
-                self.zoom > MIN_ZOOM
+                zoom > MIN_ZOOM
             }
     }
 
     fn magnify(&mut self, delta: f32, mouse: Option<Pos>) {
         // Automatic fit may go below the manual minimum. A wheel-down event
         // must not zoom the graph in or turn auto-fit into a manual scale.
-        if self.zoom <= 0. || (delta != 0. && !self.can_magnify(delta > 0.)) {
+        let zoom = self.target_zoom();
+        if zoom <= 0. || (delta != 0. && !self.can_magnify(delta > 0.)) {
             return;
         }
-        let z = (self.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        let z = (zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
         let anchor = mouse
             .map(|p| p - self.viewport.get().center())
             .unwrap_or_default();
         let shift = self.pan - anchor;
-        self.pan = point(shift.x * (z / self.zoom), shift.y * (z / self.zoom)) + anchor;
+        self.pan = point(shift.x * (z / zoom), shift.y * (z / zoom)) + anchor;
         self.manual = Some(z);
         self.changed = None;
     }
@@ -335,7 +354,12 @@ impl Shell {
             self.button(id, "", Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
                 if enabled {
                     s.graph.magnify(delta, None);
-                    s.focus.focus(w, cx);
+                    if !keep_control_focus(
+                        w.last_input_was_keyboard(),
+                        s.graph.can_magnify(increase),
+                    ) {
+                        s.focus.focus(w, cx);
+                    }
                 }
             })
             .h(px(design::CONTROL_HEIGHT - 2.))
@@ -369,8 +393,10 @@ impl Shell {
                     Tone::Quiet,
                     cx,
                     |s, w, cx| {
-                        s.graph.magnify(1. - s.graph.zoom, None);
-                        s.focus.focus(w, cx);
+                        s.graph.magnify(1. - s.graph.target_zoom(), None);
+                        if !w.last_input_was_keyboard() {
+                            s.focus.focus(w, cx);
+                        }
                     },
                 )
                 .w(px(62.))
@@ -418,7 +444,9 @@ impl Shell {
                 cx,
                 |s, w, cx| {
                     s.graph.fit();
-                    s.focus.focus(w, cx);
+                    if !w.last_input_was_keyboard() {
+                        s.focus.focus(w, cx);
+                    }
                 },
             )
             .focusable()
@@ -1073,7 +1101,8 @@ impl Shell {
         let pages = node.pages;
         let arrow = |forward| {
             let name = node.name.clone();
-            let enabled = if forward { page + 1 < pages } else { page > 0 };
+            let destination = adjacent_page(page, pages, forward);
+            let enabled = destination.is_some();
             let title = if forward {
                 self.t("下一页", "Next page")
             } else {
@@ -1089,10 +1118,12 @@ impl Shell {
                 Tone::Quiet,
                 cx,
                 move |s, w, cx| {
-                    if enabled {
-                        s.focus.focus(w, cx);
-                        s.graph
-                            .change_page(&name, if forward { page + 1 } else { page - 1 });
+                    if let Some(next) = destination {
+                        s.graph.change_page(&name, next);
+                        let can_repeat = adjacent_page(next, pages, forward).is_some();
+                        if !keep_control_focus(w.last_input_was_keyboard(), can_repeat) {
+                            s.focus.focus(w, cx);
+                        }
                     }
                 },
             )
@@ -1699,6 +1730,32 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_zoom_keeps_focus_until_the_pending_step_reaches_the_limit() {
+        let mut graph = Diagram {
+            zoom: MAX_ZOOM - 0.15,
+            ..Default::default()
+        };
+        graph.magnify(0.1, None);
+        assert!(keep_control_focus(true, graph.can_magnify(true)));
+        assert!(!keep_control_focus(false, graph.can_magnify(true)));
+        graph.magnify(0.1, None);
+        assert_eq!(graph.manual, Some(MAX_ZOOM));
+        assert!(!keep_control_focus(true, graph.can_magnify(true)));
+    }
+
+    #[test]
+    fn keyboard_paging_releases_focus_at_both_ends() {
+        for (start, forward) in [(0, true), (2, false)] {
+            let middle = adjacent_page(start, 3, forward).unwrap();
+            let end = adjacent_page(middle, 3, forward);
+            assert!(keep_control_focus(true, end.is_some()));
+            let blocked = adjacent_page(end.unwrap(), 3, forward);
+            assert_eq!(blocked, None);
+            assert!(!keep_control_focus(true, blocked.is_some()));
+        }
+    }
 
     #[test]
     fn zooming_out_below_manual_minimum_preserves_automatic_fit() {
