@@ -324,7 +324,8 @@ impl Shell {
                             },
                         )
                         .focusable()
-                        .tab_stop(true),
+                        .tab_stop(true)
+                        .map(reveal_on_focus),
                     ),
             );
         let mut count = 0;
@@ -376,7 +377,8 @@ impl Shell {
                         .child(text(t.name().to_owned(), 13., c.text).flex_1().truncate())
                         .child(icon(I::ChevronRight, 14., c.subtle))
                         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                        .on_click(cx.listener(move |s, _, w, cx| s.jump(target.clone(), w, cx))),
+                        .on_click(cx.listener(move |s, _, w, cx| s.jump(target.clone(), w, cx)))
+                        .map(reveal_on_focus),
                 );
                 count += 1;
             }
@@ -417,7 +419,8 @@ impl Shell {
                         .child(dot(color))
                         .child(text(name.to_owned(), 13., c.text).flex_1().truncate())
                         .child(text(kind, 12., color).flex_shrink_0())
-                        .on_click(cx.listener(move |s, _, w, cx| s.event_detail(i, w, cx))),
+                        .on_click(cx.listener(move |s, _, w, cx| s.event_detail(i, w, cx)))
+                        .map(reveal_on_focus),
                 );
                 count += 1;
             }
@@ -645,7 +648,8 @@ impl Shell {
                     .focusable()
                     .tab_stop(true)
                     .aria_label(hint.clone())
-                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .map(reveal_on_focus),
                 )
             })
             .when_some(peak.filter(|_| !need_samples), |el, (_, frame)| {
@@ -672,7 +676,8 @@ impl Shell {
                     )
                     .h(px(26.))
                     .focusable()
-                    .tab_stop(true),
+                    .tab_stop(true)
+                    .map(reveal_on_focus),
                 )
             })
             .when(
@@ -708,7 +713,8 @@ impl Shell {
                     },
                 )
                 .w(px(if self.en() { 338. } else { 286. }))
-                .h(px(35.)),
+                .h(px(35.))
+                .map(reveal_on_focus),
             );
         let plot = canvas(
             |_, _, _| (),
@@ -921,7 +927,7 @@ impl Shell {
             if i > 0 {
                 tiles = tiles.child(rule());
             }
-            tiles = tiles.child(self.tile(i, tile, window, cx));
+            tiles = tiles.child(self.tile(i, tile, window, cx).map(reveal_on_focus));
         }
         stack().flex_1().child(
             stack()
