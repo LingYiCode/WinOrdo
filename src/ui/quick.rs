@@ -403,7 +403,7 @@ impl Palette {
             };
             div()
                 .text_size(px(font))
-                .line_height(px(font + 6.))
+                .line_height(px(font + design::QUICK_LEADING))
                 .text_color(color)
                 .truncate()
                 .child(
@@ -413,7 +413,7 @@ impl Palette {
         };
         line()
             .id(("jump", ix))
-            .h(px(45.))
+            .h(px(design::QUICK_ROW_HEIGHT))
             .w_full()
             .px_3()
             .gap_3()
@@ -426,14 +426,16 @@ impl Palette {
                 stack()
                     .flex_1()
                     .overflow_hidden()
-                    .child(marked(title, &hit.title, 14., c.text))
+                    .child(marked(title, &hit.title, design::BODY, c.text))
                     .when(
                         (detail || hit.problem.is_some() || !hit.alias.is_empty())
                             && title != alias,
-                        |s| s.child(marked(alias, &hit.alias, 11., c.muted)),
+                        |s| s.child(marked(alias, &hit.alias, design::ANNOTATION, c.muted)),
                     ),
             )
-            .when(detail, |s| s.child(text(page.label(self.en), 12., c.muted)))
+            .when(detail, |s| {
+                s.child(text(page.label(self.en), design::CAPTION, c.muted))
+            })
             .when(
                 !detail && hit.problem.is_none() && page.tab_page() == page,
                 |s| s.child(Kbd::label(page.shortcut())),
@@ -460,8 +462,7 @@ impl Render for Palette {
             (true, false) => "No matches. Try a shorter name.",
             (false, false) => "没有匹配项，试试更短的名称。",
         };
-        let height = (self.hits.len().max(2) as f32 * 45.)
-            .min(405.)
+        let height = (self.hits.len().clamp(2, 9) as f32 * design::QUICK_ROW_HEIGHT)
             .min(f32::from(w.viewport_size().height) * 0.58);
         let input = line()
             .h(px(59.))

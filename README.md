@@ -107,7 +107,7 @@ cargo build --release --locked
 .\target\release\winordo.exe
 ```
 
-界面由 Rust 和 GPUI 原生绘制。仓库已包含生成的样式文件，只有修改前端样式时才需要 Node.js。其他工具链、着色器编译、测试与打包步骤见[开发指南](docs/development.md)。
+界面由 Rust 和 GPUI 原生绘制。[CSS](frontend/theme.css) 集中定义配色、控件尺寸、窗口布局和动效，TypeScript 校验样式，JavaScript 生成 Rust 常量。仓库已包含生成文件，构建和运行应用无需 Node.js。修改样式时可[开启文件监听](docs/development.md#修改前端样式与动效)。其他工具链、着色器编译、测试与打包步骤见[开发指南](docs/development.md)。
 
 ## 反馈与贡献
 

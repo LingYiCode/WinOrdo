@@ -835,7 +835,7 @@ impl Shell {
             self.t("已刷新", "Updated")
         };
         line()
-            .h(px(33.))
+            .h(px(design::FOOTER_HEIGHT))
             .flex_shrink_0()
             .px(px(22.))
             .gap_2()
@@ -895,10 +895,12 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width);
-        self.compact = width < if self.en() { 1110. } else { 1000. };
-        self.wide = width >= 1150.;
-        self.short = window.viewport_size().height < px(700.);
+        let viewport = window.viewport_size();
+        let layout = design::layout(viewport.width.into(), viewport.height.into(), self.en());
+        self.compact = layout.compact;
+        self.wide = layout.wide;
+        self.short = layout.short;
+        let spacing = design::page_spacing(self.compact, self.short);
         self.motion.observe(
             self.page.tab_page(),
             usize::from(self.page != self.page.tab_page()),
@@ -925,10 +927,10 @@ impl Render for Shell {
             .flex_1()
             .w_full()
             .overflow_hidden()
-            .gap(px(if self.short { 9. } else { 13. }))
-            .px(px(if self.compact { 16. } else { 24. }))
-            .pt(px(if self.short { 10. } else { 15. }))
-            .pb(px(12.))
+            .gap(px(spacing.gap))
+            .px(px(spacing.side))
+            .pt(px(spacing.top))
+            .pb(px(design::PAGE_PADDING_BOTTOM))
             .child(
                 line()
                     .w_full()
@@ -957,10 +959,10 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key))
             .child(self.header(window, cx))
-            .child(self.navigation(width, window, cx))
+            .child(self.navigation(layout.collapse_labels, window, cx))
             .child(page)
             .when(!preview, |el| el.child(self.footer(cx)))
-            .when(preview, |el| el.child(div().h(px(33.))))
+            .when(preview, |el| el.child(div().h(px(design::FOOTER_HEIGHT))))
             .when(self.guide.is_none() && self.quick.is_none(), |v| {
                 v.children(self.notification(cx))
             })

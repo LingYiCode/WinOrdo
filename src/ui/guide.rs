@@ -531,7 +531,7 @@ impl Shell {
             );
         }
         let head = line()
-            .h(px(32.))
+            .h(px(design::CONTROL_HEIGHT))
             .flex_shrink_0()
             .gap_3()
             .child(progress)
@@ -615,7 +615,7 @@ impl Shell {
             .child(controls);
         stack()
             .absolute()
-            .top(px(50.))
+            .top(px(design::TITLE_BAR_HEIGHT))
             .bottom_0()
             .left_0()
             .right_0()

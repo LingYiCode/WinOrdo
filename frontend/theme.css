@@ -1,18 +1,67 @@
 /* WinOrdo · native design tokens. Unit values are logical pixels at 100% DPI. */
 :root {
+  /* Typography and list density */
   --font-ui: "Segoe UI";
   --font-cjk: "Microsoft YaHei UI";
   --font-mono: "Consolas";
   --body: 14px;
   --caption: 12px;
+  --annotation: 11px;
   --heading: 23px;
   --stat: 31px;
   --leading: 7px;
   --row-height: 56px;
   --row-dense: 46px;
+  --single-row-height: 44px;
+  --single-row-dense: 36px;
+  --single-row-font-size: 13px;
+  --quick-row-height: 45px;
+  --quick-leading: 6px;
   --reading-step: 2px;
+
+  /* Shared controls and status pills */
   --radius-panel: 12px;
   --radius-control: 7px;
+  --control-height: 32px;
+  --control-font-size: 13px;
+  --button-icon-size: 15px;
+  --button-padding-x: 11px;
+  --button-gap: 6px;
+  --icon-button-width: 33px;
+  --pill-height: 23px;
+  --pill-gap: 5px;
+  --pill-padding-x: 8px;
+  --pill-dot-size: 6px;
+  --primary-hover-shade: 13%;
+
+  /* Navigation and page layout */
+  --title-bar-height: 50px;
+  --search-height: 34px;
+  --nav-height: 47px;
+  --nav-gap: 4px;
+  --nav-compact-gap: 2px;
+  --nav-label-gap: 7px;
+  --nav-icon-size: 18px;
+  --nav-icon-padding-x: 8px;
+  --nav-indicator-width: 26px;
+  --nav-indicator-height: 3px;
+  --page-gap: 13px;
+  --page-short-gap: 9px;
+  --page-padding-x: 24px;
+  --page-compact-padding-x: 16px;
+  --page-padding-top: 15px;
+  --page-short-padding-top: 10px;
+  --page-padding-bottom: 12px;
+
+  /* Window thresholds. English labels need more room. */
+  --nav-icons-below: 780px;
+  --nav-icons-below-en: 865px;
+  --compact-below: 1000px;
+  --compact-below-en: 1110px;
+  --wide-from: 1150px;
+  --short-below: 700px;
+
+  /* Motion */
   --hover-time: 120ms;
   --reveal-time: 155ms;
   --settings-time: 180ms;
@@ -20,11 +69,15 @@
   --page-time: 210ms;
   --branch-time: 240ms;
   --guide-time: 300ms;
+  --nav-travel-min-time: 160ms;
+  --nav-travel-max-time: 240ms;
   --slide-distance: 16px;
   --ease-out: cubic-bezier(0.22, 0.68, 0.24, 1);
 }
 
 [data-theme="light"] {
+  --tint-strength: 9%;
+  --highlight-strength: 16%;
   --bg: #f2f5fa;
   --surface: #ffffff;
   --nav: #f6f8fc;
@@ -44,6 +97,8 @@
 }
 
 [data-theme="dark"] {
+  --tint-strength: 15%;
+  --highlight-strength: 24%;
   --bg: #10151f;
   --surface: #1a2230;
   --nav: #1f2939;

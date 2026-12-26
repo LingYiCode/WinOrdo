@@ -583,8 +583,8 @@ impl Shell {
                 .label(labels[current])
                 .toggled(current > 0)
                 .dropdown_caret(true)
-                .rounded(px(7.))
-                .h(px(32.))
+                .rounded(px(design::RADIUS_CONTROL))
+                .h(px(design::CONTROL_HEIGHT))
                 .dropdown_menu(move |mut menu, _, _| {
                     for (value, label) in labels.iter().copied().enumerate() {
                         let view = view.clone();

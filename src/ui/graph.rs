@@ -20,6 +20,33 @@ use scene::{Card, Scene, junction};
 use winordo::dependency::{COLUMN as DX, HEIGHT as H, ROW as DY, WIDTH as W};
 type Pos = Point<Pixels>;
 
+const HEADER_HEIGHT: f32 = 47.;
+const SELECTION_HEIGHT: f32 = 53.;
+const SIDEBAR_GAP_REM: f32 = 0.75;
+const LEGEND_GAP_REM: f32 = 0.5;
+
+fn sidebar_width(compact: bool) -> f32 {
+    if compact { 186. } else { 226. }
+}
+
+/// Before the first prepaint, fit the graph to the current theme and window.
+fn initial_canvas_size(window: &Window, compact: bool, short: bool) -> gpui::Size<Pixels> {
+    let outer = window.viewport_size();
+    let rem = window.rem_size();
+    let spacing = design::page_spacing(compact, short);
+    let bars = design::TITLE_BAR_HEIGHT + design::NAV_HEIGHT + design::FOOTER_HEIGHT;
+    let heading = (design::HEADING + design::LEADING).max(design::CONTROL_HEIGHT);
+    let page = spacing.top + heading + spacing.gap + design::PAGE_PADDING_BOTTOM;
+    let legend = design::CAPTION + design::LEADING;
+    // Two panel borders on each axis and two horizontal dividers.
+    let horizontal = 2. * spacing.side + sidebar_width(compact) + 2.;
+    let vertical = bars + page + HEADER_HEIGHT + SELECTION_HEIGHT + legend + 4.;
+    size(
+        outer.width - px(horizontal) - rem * SIDEBAR_GAP_REM,
+        outer.height - px(vertical) - rem * LEGEND_GAP_REM,
+    )
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Diagram {
     reverse: bool,
@@ -158,11 +185,7 @@ impl Diagram {
         }
         let mut bounds = self.viewport.get().size;
         if bounds.width <= px(0.) || bounds.height <= px(0.) {
-            let outer = window.viewport_size();
-            bounds = size(
-                outer.width - px(if compact { 232. } else { 289. }),
-                outer.height - px(if short { 314. } else { 330. }),
-            );
+            bounds = initial_canvas_size(window, compact, short);
         }
         #[cfg(feature = "frame-metrics")]
         let anchored = self.anchor.is_some();
@@ -364,13 +387,13 @@ impl Shell {
         }
         let c = self.c;
         self.panel()
-            .w(px(if self.compact { 186. } else { 226. }))
+            .w(px(sidebar_width(self.compact)))
             .overflow_hidden()
             .flex_shrink_0()
             .child(
                 line()
                     .px_3()
-                    .h(px(47.))
+                    .h(px(HEADER_HEIGHT))
                     .flex_shrink_0()
                     .gap_2()
                     .child(icon(I::Server, 15., c.accent))
@@ -389,6 +412,7 @@ impl Shell {
                             "graph-services",
                             self.rows.len(),
                             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                                let (height, font) = s.single_row_metrics();
                                 range
                                     .filter_map(|i| {
                                         let Row::Service(index) = s.rows[i] else {
@@ -403,7 +427,7 @@ impl Shell {
                                                 .w_full()
                                                 .gap_2()
                                                 .px_3()
-                                                .h(px(s.single_row_height()))
+                                                .h(px(height))
                                                 .cursor_pointer()
                                                 .when(active, |el| el.bg(c.tint))
                                                 .when(!active, |el| {
@@ -414,7 +438,7 @@ impl Shell {
                                                     c.matched_text(
                                                         svc.name.clone(),
                                                         &s.query,
-                                                        13. + s.reading_step(),
+                                                        font,
                                                         if active { c.accent } else { c.text },
                                                     )
                                                     .flex_1()
@@ -933,7 +957,7 @@ impl Shell {
         let mut row = line()
             .gap_3()
             .px_4()
-            .h(px(47.))
+            .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .child(icon(
                 I::Waypoints,
@@ -1064,7 +1088,7 @@ impl Shell {
             self.t("驱动或不可管理的依赖项", "Driver or read-only dependency")
         };
         let mut bottom = line()
-            .h(px(53.))
+            .h(px(SELECTION_HEIGHT))
             .flex_shrink_0()
             .px_4()
             .gap_2()
@@ -1146,26 +1170,25 @@ impl Shell {
         let mut strip = line().gap_3().px_1().flex_shrink_0();
         for state in [State::Running, State::Stopped, State::Unknown] {
             let (label, fg) = self.state(state);
-            strip = strip.child(
-                line()
-                    .gap_1()
-                    .child(dot(fg))
-                    .child(text(label, 12., c.muted)),
-            );
+            strip = strip.child(line().gap_1().child(dot(fg)).child(text(
+                label,
+                design::CAPTION,
+                c.muted,
+            )));
         }
         strip = strip
             .child(spacer())
-            .child(text(hint, 12., c.muted).truncate());
+            .child(text(hint, design::CAPTION, c.muted).truncate());
         line()
             .min_h_0()
             .flex_1()
             .items_stretch()
-            .gap_3()
+            .gap(gpui::rems(SIDEBAR_GAP_REM))
             .child(self.graph_list(cx))
             .child(
                 stack()
                     .flex_1()
-                    .gap_2()
+                    .gap(gpui::rems(LEGEND_GAP_REM))
                     .child(
                         self.panel()
                             .flex_1()
@@ -1454,14 +1477,14 @@ impl Shell {
         let c = self.c;
         let mut panel = self
             .panel()
-            .w(px(if self.compact { 186. } else { 226. }))
+            .w(px(sidebar_width(self.compact)))
             .overflow_hidden()
             .flex_shrink_0()
             .child(
                 line()
                     .gap_2()
                     .px_3()
-                    .h(px(47.))
+                    .h(px(HEADER_HEIGHT))
                     .flex_shrink_0()
                     .child(icon(I::Waypoints, 16., c.accent))
                     .child(strong(self.t("关联服务", "Related"), 14., c.text))
@@ -1509,6 +1532,7 @@ impl Shell {
             "related-services",
             b.matches.len(),
             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                let (height, font) = s.single_row_metrics();
                 range
                     .filter_map(|i| {
                         let b = s.graph.browser.as_ref()?;
@@ -1531,7 +1555,7 @@ impl Shell {
                                 .gap_2()
                                 .w_full()
                                 .px_3()
-                                .h(px(s.single_row_height()))
+                                .h(px(height))
                                 .cursor_pointer()
                                 .when(active, |el| el.bg(c.tint))
                                 .when(!active, |el| el.hover(move |el| el.bg(c.hover)))
@@ -1540,7 +1564,7 @@ impl Shell {
                                     c.matched_text(
                                         node.name.clone(),
                                         &s.query,
-                                        13. + s.reading_step(),
+                                        font,
                                         if active { c.accent } else { c.text },
                                     )
                                     .truncate()
@@ -1565,7 +1589,7 @@ impl Shell {
                                             },
                                             str::to_owned,
                                         ),
-                                        11.,
+                                        design::ANNOTATION,
                                         c.muted,
                                     )
                                     .whitespace_nowrap(),

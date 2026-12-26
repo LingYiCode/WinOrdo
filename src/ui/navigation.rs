@@ -218,25 +218,29 @@ impl Shell {
         let title = page.label(self.en());
         let shortcut = page.shortcut();
         let slot = line()
-            .gap(px(7.))
+            .gap(px(design::NAV_LABEL_GAP))
             .justify_center()
             .px(px(if icons_only {
-                8.
+                design::NAV_ICON_PADDING_X
             } else if self.compact {
                 9.
             } else {
                 13.
             }))
-            .h(px(32.))
-            .rounded(px(7.))
+            .h(px(design::CONTROL_HEIGHT))
+            .rounded(px(design::RADIUS_CONTROL))
             .when(active, |s| s.bg(c.tint))
             .when(!active, |s| s.bg(c.hover.alpha(hover)))
-            .child(page.fluent(active, 18., fg))
+            .child(page.fluent(active, design::NAV_ICON_SIZE, fg))
             .when(!icons_only, |el| {
                 el.child(
-                    text(label, 13., if active { fg } else { c.text })
-                        .whitespace_nowrap()
-                        .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
+                    text(
+                        label,
+                        design::CONTROL_FONT_SIZE,
+                        if active { fg } else { c.text },
+                    )
+                    .whitespace_nowrap()
+                    .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
                 )
             });
         stack()
@@ -277,16 +281,19 @@ impl Shell {
             }))
     }
 
-    pub(super) fn navigation(&self, width: f32, window: &mut Window, cx: &mut Cx) -> Div {
+    pub(super) fn navigation(&self, tight: bool, window: &mut Window, cx: &mut Cx) -> Div {
         let c = self.c;
-        let tight = width < 780. || (self.en() && width < 865.);
         let mut bar = line()
             .w_full()
-            .h(px(47.))
+            .h(px(design::NAV_HEIGHT))
             .flex_shrink_0()
             .bg(c.surface)
             .px(px(if self.compact { 12. } else { 20. }))
-            .gap(px(if self.compact { 2. } else { 4. }))
+            .gap(px(if self.compact {
+                design::NAV_COMPACT_GAP
+            } else {
+                design::NAV_GAP
+            }))
             .border_b_1()
             .border_color(c.line);
         for page in NAV {
@@ -313,7 +320,7 @@ impl Shell {
             .id(("history-arrow", forward as usize))
             .size(px(30.))
             .justify_center()
-            .rounded(px(7.))
+            .rounded(px(design::RADIUS_CONTROL))
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(c.hover))
@@ -339,7 +346,7 @@ impl Shell {
     pub(super) fn header(&self, window: &mut Window, cx: &mut Cx) -> TitleBar {
         if self.guide.is_some() {
             return TitleBar::new()
-                .h(px(50.))
+                .h(px(design::TITLE_BAR_HEIGHT))
                 .bg(self.c.surface)
                 .border_color(self.c.line)
                 .child(
@@ -355,7 +362,7 @@ impl Shell {
         let focus = motion::hover("search-focus", editing, window, cx);
         let search = line()
             .w(px(if self.compact { 302. } else { 414. }))
-            .h(px(34.))
+            .h(px(design::SEARCH_HEIGHT))
             .border_1()
             .rounded(px(9.))
             .bg(c.nav.blend(c.surface.alpha(focus)))
@@ -449,7 +456,7 @@ impl Shell {
             .when(self.loading, |el| {
                 el.child(
                     line()
-                        .w(px(33.))
+                        .w(px(design::ICON_BUTTON_WIDTH))
                         .justify_center()
                         .child(Spinner::new().small().color(c.accent)),
                 )
@@ -471,7 +478,7 @@ impl Shell {
             )
             .child(div().w(px(1.)).h(px(17.)).ml_1().bg(c.line));
         TitleBar::new()
-            .h(px(50.))
+            .h(px(design::TITLE_BAR_HEIGHT))
             .bg(c.surface)
             .border_color(c.surface)
             .child(brand)

@@ -84,7 +84,7 @@ cargo build --release --locked
 .\target\release\winordo.exe
 ```
 
-Rust and GPUI render the interface. The repository includes generated styles, so Node.js is only needed to change the design files. See the [development guide (Chinese)](development.md) for the GNU toolchain, shaders, packaging and benchmarks.
+Rust and GPUI render the interface. [CSS](../frontend/theme.css) defines colors, control sizes, responsive layouts and motion. TypeScript validates the styles and JavaScript generates Rust constants. The generated file is included, so building and running the app requires no Node.js installation. The [development guide (Chinese)](development.md#修改前端样式与动效) explains how to watch for style changes, rebuild and test.
 
 ## Contributing
 

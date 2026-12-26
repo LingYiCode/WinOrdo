@@ -37,7 +37,13 @@ cargo build --release --locked
 
 ## 修改前端样式与动效
 
-界面由 Rust 和 GPUI 绘制。[theme.css](../frontend/theme.css) 定义字体、色板、行距、圆角和动效时长。[design.ts](../frontend/design.ts) 读取约定的 CSS 自定义属性，检查字号层级和文字对比度，计算选中、悬停、高亮颜色，并为缓动曲线生成采样点。[build.js](../frontend/build.js) 把结果写入 [generated.rs](../frontend/generated.rs)，由 [原生界面](../src/ui/design.rs) 在编译时引入。
+界面由 Rust 和 GPUI 原生绘制。[theme.css](../frontend/theme.css) 集中定义样式。开发时只需修改已有的 CSS 自定义属性。
+
+- 在 `:root` 调整字体、行高、按钮和状态标签尺寸。调整 `--control-height` 后，底栏会为按钮和边框预留空间。快速跳转的行高和可见区域高度都跟随 `--quick-row-height`。
+- 窗口宽度低于 `--nav-icons-below` 时，导航栏隐藏未选中标签的文字。低于 `--compact-below` 时，页面采用紧凑布局。英文界面使用带 `-en` 的变量。窗口高度低于 `--short-below` 时减小页面间距。
+- 浅色和深色主题各自使用 `--tint-strength` 和 `--highlight-strength` 调整选中与高亮背景。导航标记按移动距离计算时长，范围由 `--nav-travel-min-time` 与 `--nav-travel-max-time` 决定。
+
+[design.ts](../frontend/design.ts) 读取约定的属性，检查单位、尺寸关系、字号层级和文字对比度，计算配色并为缓动曲线生成采样点。[build.js](../frontend/build.js) 把结果写入 [generated.rs](../frontend/generated.rs)，由 [原生界面](../src/ui/design.rs) 在编译时引入。新增属性时需要在 TypeScript 中声明、校验，并在 Rust 组件中使用。
 
 普通 Cargo 构建直接使用仓库里的生成文件。修改前端时准备 Node.js 24 和 npm，在仓库根目录执行下列命令。脚本通过 [Node.js 的 TypeScript 支持](https://nodejs.org/api/typescript.html) 读取类型可擦除的源码。
 
@@ -49,7 +55,15 @@ cargo build --locked
 .\target\debug\winordo.exe
 ```
 
-在 WSL 中验证样式时，把前三条命令中的 `npm.cmd` 换成 `npm`。修改 CSS 或生成逻辑后，重新生成并一并提交 `frontend/generated.rs`。测试会执行 TypeScript 类型检查、颜色与布局检查、缓动曲线测试，并核对生成文件。程序运行时无需 Node.js 或联网下载字体。界面优先使用 Segoe UI，中文回退到 Microsoft YaHei UI，表格数字使用等宽数字特性。
+连续调试样式时，在单独的终端运行以下命令，按 Ctrl+C 结束。
+
+```powershell
+npm.cmd --prefix frontend run watch
+```
+
+[监听脚本](../frontend/watch.js) 启动时生成一次样式，保存 `theme.css`、`design.ts` 或 `build.js` 后自动再次生成。结果相同时保留文件时间戳，出错时保留上次成功的结果，保存修正后自动重试。**生成成功后，需重新编译并启动应用才能看到变化。**
+
+在 WSL 中把 `npm.cmd` 换成 `npm`。提交前运行前端测试，确认类型、布局、配色、动效、监听和生成文件检查通过，并将变化的 `frontend/generated.rs` 一并提交。程序运行时无需 Node.js 或联网下载字体。界面优先使用 Segoe UI，中文回退到 Microsoft YaHei UI，表格数字使用等宽数字特性。
 
 ## 自动构建与发布
 

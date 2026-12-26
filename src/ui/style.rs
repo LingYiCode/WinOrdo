@@ -174,12 +174,17 @@ pub fn dot(color: Hsla) -> Div {
 pub fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
     line()
         .flex_shrink_0()
-        .gap(px(5.))
-        .px(px(8.))
-        .h(px(23.))
+        .gap(px(design::PILL_GAP))
+        .px(px(design::PILL_PADDING_X))
+        .h(px(design::PILL_HEIGHT))
         .rounded_full()
         .bg(color.alpha(0.095))
-        .child(div().size(px(6.)).rounded_full().bg(color))
+        .child(
+            div()
+                .size(px(design::PILL_DOT_SIZE))
+                .rounded_full()
+                .bg(color),
+        )
         .child(text(label, design::CAPTION, color).whitespace_nowrap())
 }
 
@@ -211,9 +216,15 @@ impl Shell {
         base + 2. * self.reading_step()
     }
 
-    pub(super) fn single_row_height(&self) -> f32 {
-        let base = if self.ui.dense_rows { 36. } else { 44. };
-        base + self.reading_step()
+    /// Keep the padding above and below a graph label when its font grows.
+    pub(super) fn single_row_metrics(&self) -> (f32, f32) {
+        let base = if self.ui.dense_rows {
+            design::SINGLE_ROW_DENSE
+        } else {
+            design::SINGLE_ROW_HEIGHT
+        };
+        let step = self.reading_step();
+        (base + step, design::SINGLE_ROW_FONT_SIZE + step)
     }
 
     pub fn t(&self, zh: &'static str, en: &'static str) -> &'static str {
@@ -251,9 +262,9 @@ impl Shell {
         let title: SharedString = label.into();
         line()
             .id(id)
-            .h(px(32.))
-            .px(px(if title.is_empty() { 8. } else { 11. }))
-            .gap(px(6.))
+            .h(px(design::CONTROL_HEIGHT))
+            .min_h(px(design::CONTROL_MIN_HEIGHT))
+            .gap(px(design::BUTTON_GAP))
             .justify_center()
             .rounded(px(design::RADIUS_CONTROL))
             .border_1()
@@ -263,16 +274,22 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .active(|s| s.opacity(0.84))
-            .when_some(symbol, |s, i| s.child(icon(i, 15., fg)))
-            .when(!title.is_empty(), |s| {
-                s.child(
-                    text(title, 13., fg)
-                        .whitespace_nowrap()
-                        .when(matches!(tone, Tone::Primary | Tone::Selected), |el| {
-                            el.font_weight(FontWeight::SEMIBOLD)
-                        }),
-                )
+            .when_some(symbol, |s, i| {
+                s.child(icon(i, design::BUTTON_ICON_SIZE, fg))
             })
+            .when_else(
+                title.is_empty(),
+                |s| s.w(px(design::ICON_BUTTON_WIDTH)),
+                |s| {
+                    s.px(px(design::BUTTON_PADDING_X)).child(
+                        text(title, design::CONTROL_FONT_SIZE, fg)
+                            .whitespace_nowrap()
+                            .when(matches!(tone, Tone::Primary | Tone::Selected), |el| {
+                                el.font_weight(FontWeight::SEMIBOLD)
+                            }),
+                    )
+                },
+            )
             .on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 click(this, w, cx);
@@ -482,32 +499,36 @@ impl Shell {
                     }))
             });
         Some(
-            div().absolute().bottom(px(45.)).right(px(22.)).child(
-                line()
-                    .occlude()
-                    .bg(c.surface)
-                    .border_1()
-                    .border_color(c.line)
-                    .shadow_lg()
-                    .rounded(px(design::RADIUS_PANEL))
-                    .w(px(if is_error || long { 402. } else { 235. }))
-                    .pl(px(15.))
-                    .pr_2()
-                    .py_2()
-                    .gap_2()
-                    .child(content)
-                    .child(self.button(
-                        "dismiss",
-                        "",
-                        Some(I::Close),
-                        Tone::Quiet,
-                        cx,
-                        |s, _, _| {
-                            s.notice = None;
-                            s.acknowledgement = None;
-                        },
-                    )),
-            ),
+            div()
+                .absolute()
+                .bottom(px(design::FOOTER_HEIGHT + design::PAGE_PADDING_BOTTOM))
+                .right(px(22.))
+                .child(
+                    line()
+                        .occlude()
+                        .bg(c.surface)
+                        .border_1()
+                        .border_color(c.line)
+                        .shadow_lg()
+                        .rounded(px(design::RADIUS_PANEL))
+                        .w(px(if is_error || long { 402. } else { 235. }))
+                        .pl(px(15.))
+                        .pr_2()
+                        .py_2()
+                        .gap_2()
+                        .child(content)
+                        .child(self.button(
+                            "dismiss",
+                            "",
+                            Some(I::Close),
+                            Tone::Quiet,
+                            cx,
+                            |s, _, _| {
+                                s.notice = None;
+                                s.acknowledgement = None;
+                            },
+                        )),
+                ),
         )
     }
 }

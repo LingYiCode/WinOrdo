@@ -52,7 +52,11 @@ impl Motion {
         } else {
             self.start.offset += x[prev.0] - x[next.0];
         }
-        self.tab_duration = 160 + (self.start.offset.abs() / 12.).min(80.) as u64;
+        // Add one millisecond per 12 logical pixels, including any interrupted travel.
+        let extra_ms = (self.start.offset.abs() / 12.) as u64;
+        self.tab_duration = design::NAV_TRAVEL_MIN_TIME
+            .saturating_add(extra_ms)
+            .min(design::NAV_TRAVEL_MAX_TIME);
         self.hot_tile = None;
         self.hot_hour = None;
         self.hot_row = None;
@@ -76,24 +80,29 @@ impl Motion {
     pub(super) fn indicator(&self, color: gpui::Hsla) -> Div {
         let start = self.start;
         let last = self.last.clone();
-        div().absolute().bottom_0().w(px(26.)).h(px(3.)).child(
-            div()
-                .relative()
-                .h_full()
-                .rounded_full()
-                .bg(color)
-                .with_animation(
-                    ("nav-travel", self.sequence),
-                    Animation::new(Duration::from_millis(self.tab_duration.max(1)))
-                        .with_easing(ease),
-                    move |el, t| {
-                        let frame = start.frame(t);
-                        last.set(frame);
-                        el.left(px(frame.offset - frame.extra / 2.))
-                            .w(px(26. + frame.extra))
-                    },
-                ),
-        )
+        div()
+            .absolute()
+            .bottom_0()
+            .w(px(design::NAV_INDICATOR_WIDTH))
+            .h(px(design::NAV_INDICATOR_HEIGHT))
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .rounded_full()
+                    .bg(color)
+                    .with_animation(
+                        ("nav-travel", self.sequence),
+                        Animation::new(Duration::from_millis(self.tab_duration.max(1)))
+                            .with_easing(ease),
+                        move |el, t| {
+                            let frame = start.frame(t);
+                            last.set(frame);
+                            el.left(px(frame.offset - frame.extra / 2.))
+                                .w(px(design::NAV_INDICATOR_WIDTH + frame.extra))
+                        },
+                    ),
+            )
     }
 
     pub(super) fn transition(&self, content: Div) -> impl IntoElement + use<> {
@@ -169,6 +178,26 @@ pub(super) fn hover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_time_tracks_distance_in_both_directions_within_theme_limits() {
+        let mut motion = Motion::default();
+        let mut x = [0.; 10];
+        x[Page::Home as usize] = 50.;
+        x[Page::Services as usize] = 170.;
+        x[Page::Settings as usize] = 50. + 12. * design::NAV_TRAVEL_MAX_TIME as f32;
+        motion.tab_offsets.set(x);
+
+        motion.observe(Page::Home, 1);
+        assert_eq!(motion.tab_duration, design::NAV_TRAVEL_MIN_TIME);
+        let nearby = (design::NAV_TRAVEL_MIN_TIME + 10).min(design::NAV_TRAVEL_MAX_TIME);
+        motion.observe(Page::Services, 0);
+        assert_eq!(motion.tab_duration, nearby);
+        motion.observe(Page::Home, 0);
+        assert_eq!(motion.tab_duration, nearby);
+        motion.observe(Page::Settings, 0);
+        assert_eq!(motion.tab_duration, design::NAV_TRAVEL_MAX_TIME);
+    }
 
     #[test]
     fn interrupted_navigation_keeps_the_visible_marker_position_and_width() {
