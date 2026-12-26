@@ -15,16 +15,16 @@ pub(super) struct View {
     scroll: UniformListScrollHandle,
 }
 
-macro_rules! fluent {
-    ($id:literal) => {
+macro_rules! glyph_pair {
+    ($path:literal) => {
         [
             (
-                concat!("fluent/", $id, "_20_regular.svg"),
-                include_bytes!(concat!("../../assets/fluent/", $id, "_20_regular.svg")).as_slice(),
+                concat!($path, "_20_regular.svg"),
+                include_bytes!(concat!("../../assets/", $path, "_20_regular.svg")).as_slice(),
             ),
             (
-                concat!("fluent/", $id, "_20_filled.svg"),
-                include_bytes!(concat!("../../assets/fluent/", $id, "_20_filled.svg")).as_slice(),
+                concat!($path, "_20_filled.svg"),
+                include_bytes!(concat!("../../assets/", $path, "_20_filled.svg")).as_slice(),
             ),
         ]
     };
@@ -33,16 +33,16 @@ macro_rules! fluent {
 type Glyph = (&'static str, &'static [u8]);
 const BRAND: Glyph = ("winordo.png", include_bytes!("../../assets/winordo.png"));
 const ICONS: [[Glyph; 2]; 10] = [
-    fluent!("board"),
-    fluent!("server"),
-    fluent!("task_list_square_ltr"),
-    fluent!("calendar_ltr"),
-    fluent!("branch_fork"),
-    fluent!("pulse"),
-    fluent!("gauge"),
-    fluent!("archive_clock"),
-    fluent!("settings"),
-    fluent!("search"),
+    glyph_pair!("navigation/overview"),
+    glyph_pair!("navigation/services"),
+    glyph_pair!("navigation/tasks"),
+    glyph_pair!("navigation/calendar"),
+    glyph_pair!("fluent/branch_fork"),
+    glyph_pair!("fluent/pulse"),
+    glyph_pair!("fluent/gauge"),
+    glyph_pair!("fluent/archive_clock"),
+    glyph_pair!("fluent/settings"),
+    glyph_pair!("fluent/search"),
 ];
 
 pub(super) fn glyphs() -> impl Iterator<Item = Glyph> {
