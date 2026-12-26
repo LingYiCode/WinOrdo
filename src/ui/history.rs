@@ -103,6 +103,84 @@ fn has_snapshot_source(data: &Inventory) -> bool {
             .any(|t| t.enabled.is_some() && t.xml.is_some())
 }
 
+// Name the changed fields without copying command lines, accounts or XML
+// into the summary. Plan::restore still checks the full service identity.
+fn snapshot_difference(saved: &Config, current: &Config, english: bool) -> Option<String> {
+    let t = |zh: &'static str, en: &'static str| if english { en } else { zh };
+    let message = match (saved, current) {
+        (
+            Config::Service {
+                startup,
+                command,
+                account,
+            },
+            Config::Service {
+                startup: now,
+                command: cmd,
+                account: user,
+            },
+        ) => {
+            let identity = match (command != cmd, account != user) {
+                (true, true) => t("启动命令和登录账户", "Startup command and logon account"),
+                (true, false) => t("启动命令", "Startup command"),
+                (false, true) => t("登录账户", "Logon account"),
+                (false, false) => {
+                    return (startup != now).then(|| {
+                        t(
+                            "启动类型与快照不同。",
+                            "Startup type differs from the snapshot.",
+                        )
+                        .into()
+                    });
+                }
+            };
+            let mut warning = identity.to_owned();
+            warning.push_str(t(
+                "已变更，无法自动恢复。",
+                " changed. Automatic restore is blocked.",
+            ));
+            if startup != now {
+                warning.push_str(t("\n启动类型也已变更。", "\nStartup type also changed."));
+            }
+            return Some(warning);
+        }
+        (
+            Config::Task { enabled, xml },
+            Config::Task {
+                enabled: active,
+                xml: definition,
+            },
+        ) => match (enabled != active, xml != definition) {
+            // The Enabled element alone can account for the XML change.
+            (true, true) => t(
+                "启用状态已变更，请核对下方 XML 差异。",
+                "Enabled state changed. Review the XML differences below.",
+            ),
+            (false, true) => t(
+                "任务定义与快照不同。",
+                "Task definition differs from the snapshot.",
+            ),
+            (true, false) => t(
+                "启用状态与快照不同。",
+                "Enabled state differs from the snapshot.",
+            ),
+            (false, false) => return None,
+        },
+        (Config::Absent, Config::Absent) => return None,
+        (Config::Absent, Config::Task { .. }) => {
+            t("快照中没有此任务。", "The task was absent in the snapshot.")
+        }
+        (Config::Task { .. }, Config::Absent) => {
+            t("此任务当前不存在。", "The task is now missing.")
+        }
+        _ => t(
+            "配置类型与快照不同。",
+            "Configuration type differs from the snapshot.",
+        ),
+    };
+    Some(message.into())
+}
+
 impl Shell {
     pub(super) fn leave_history(&mut self) {
         self.history.previous.clear();
@@ -747,6 +825,16 @@ impl Shell {
                 ));
             }
         }
+        // Keep the comparison above potentially long XML previews.
+        let current = Snapshot::from_inventory(&self.data, &h.before.target);
+        if let Ok(now) = &current {
+            block = block.child(
+                match snapshot_difference(&h.before.config, &now.config, self.en()) {
+                    Some(summary) => text(summary, 13., c.warn),
+                    None => text(self.t("与快照一致", "Matches snapshot"), 13., c.good),
+                },
+            );
+        }
         block = block
             .child(text(note, design::CAPTION, c.muted))
             .child(self.divider())
@@ -763,25 +851,15 @@ impl Shell {
                 block = block.child(self.xml_diff(a, b));
             }
         }
-        match Snapshot::from_inventory(&self.data, &h.before.target) {
+        match current {
             Ok(now) => {
                 block = block.child(self.snapshot_value(self.t("当前值", "Current"), &now.config));
-                if now.config == h.before.config {
-                    block =
-                        block.child(text(self.t("与快照一致", "Matches snapshot"), 13., c.good));
-                } else {
-                    block = block.child(text(
-                        self.t("与快照不同", "Differs from snapshot"),
-                        13.,
-                        c.warn,
-                    ));
-                    if let (Config::Task { xml: a, .. }, Config::Task { xml: b, .. }) =
-                        (&h.before.config, &now.config)
-                        && a != b
-                        && h.after.as_ref() != Some(&now.config)
-                    {
-                        block = block.child(self.xml_diff(a, b));
-                    }
+                if let (Config::Task { xml: a, .. }, Config::Task { xml: b, .. }) =
+                    (&h.before.config, &now.config)
+                    && a != b
+                    && h.after.as_ref() != Some(&now.config)
+                {
+                    block = block.child(self.xml_diff(a, b));
                 }
             }
             Err(e) => block = block.child(text(e.to_string(), 13., c.warn)),
@@ -804,6 +882,90 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_differences_name_identity_changes_without_revealing_values() {
+        let service = |startup, command: &str, account: &str| Config::Service {
+            startup,
+            command: command.to_owned(),
+            account: account.to_owned(),
+        };
+        let saved = service(Startup::Automatic, "private-old", "private-user");
+        assert_eq!(snapshot_difference(&saved, &saved, false), None);
+        let describe = |current, english| {
+            let summary = snapshot_difference(&saved, &current, english).unwrap();
+            assert!(!summary.contains("private-"));
+            summary
+        };
+        let startup = service(Startup::Manual, "private-old", "private-user");
+        let message = describe(startup, true);
+        assert!(message.contains("Startup type") && !message.contains("blocked"));
+
+        let command = service(Startup::Automatic, "private-new", "private-user");
+        let message = describe(command, false);
+        assert!(message.contains("启动命令") && !message.contains("登录账户"));
+        assert!(message.contains("无法自动恢复"));
+
+        let account = service(Startup::Automatic, "private-old", "private-admin");
+        let message = describe(account, true);
+        assert!(message.contains("Logon account") && !message.contains("command"));
+        assert!(message.contains("Automatic restore is blocked"));
+
+        let all = service(Startup::Manual, "private-new", "private-admin");
+        let message = describe(all, false);
+        for field in ["启动类型", "启动命令", "登录账户", "无法自动恢复"] {
+            assert!(message.contains(field));
+        }
+    }
+
+    #[test]
+    fn task_differences_distinguish_definition_enabled_state_and_absence() {
+        let task = |enabled, xml: &str| Config::Task {
+            enabled,
+            xml: xml.into(),
+        };
+        let saved = task(true, "old-xml");
+        assert_eq!(snapshot_difference(&saved, &saved, true), None);
+        for (current, definition, state) in [
+            (task(true, "new-xml"), true, false),
+            (task(false, "old-xml"), false, true),
+            (task(false, "new-xml"), false, true),
+        ] {
+            let summary = snapshot_difference(&saved, &current, false).unwrap();
+            assert_eq!(summary.contains("任务定义"), definition);
+            assert_eq!(summary.contains("启用状态"), state);
+            assert!(!summary.contains("xml"));
+        }
+        assert_eq!(
+            snapshot_difference(&Config::Absent, &Config::Absent, true),
+            None
+        );
+        assert!(
+            snapshot_difference(&saved, &Config::Absent, true)
+                .unwrap()
+                .contains("missing")
+        );
+        assert!(
+            snapshot_difference(&Config::Absent, &saved, true)
+                .unwrap()
+                .contains("absent")
+        );
+    }
+
+    #[test]
+    fn toggling_enabled_alone_does_not_imply_other_task_changes() {
+        let task = |enabled| Config::Task {
+            enabled,
+            xml: format!(
+                r#"<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Settings><Enabled>{enabled}</Enabled></Settings></Task>"#
+            ),
+        };
+        let (saved, current) = (task(true), task(false));
+        let zh = snapshot_difference(&saved, &current, false).unwrap();
+        let en = snapshot_difference(&saved, &current, true).unwrap();
+        assert!(zh.contains("启用状态") && zh.contains("XML") && !zh.contains("任务定义"));
+        assert!(en.contains("Enabled state") && en.contains("XML") && !en.contains("definition"));
+    }
 
     #[test]
     fn snapshot_all_requires_a_readable_service_or_a_complete_task() {
