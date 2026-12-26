@@ -165,6 +165,11 @@ impl Shell {
                 self.button(id, label, Some(ico), tone, cx, move |s, _, _| {
                     s.propose(op.clone())
                 })
+                .focusable()
+                .tab_stop(true)
+                .when(tone == Tone::Primary, |button| {
+                    button.focus_visible(|style| style.border_color(self.c.text))
+                })
                 .px(px(8.)),
             );
         }
@@ -211,12 +216,14 @@ impl Shell {
                     )
                     .flex_1()
                     .px(px(6.))
+                    .when(!active, |el| el.focusable().tab_stop(true))
                     .when(active, |el| {
-                        el.child(line().absolute().left(px(6.)).child(icon(
-                            I::Check,
-                            13.,
-                            self.c.accent,
-                        )))
+                        el.cursor_default()
+                            .child(line().absolute().left(px(6.)).child(icon(
+                                I::Check,
+                                13.,
+                                self.c.accent,
+                            )))
                     })
                     .aria_toggled(active.into()),
                 );
@@ -379,14 +386,18 @@ impl Shell {
             }
             if host.is_some() {
                 let name = svc.name.clone();
-                panel = panel.child(self.button(
-                    "locate-host",
-                    self.t("在实时资源表中定位", "Locate in live usage"),
-                    Some(I::ChartColumn),
-                    Tone::Selected,
-                    cx,
-                    move |s, w, cx| s.locate_host(pid, &name, w, cx),
-                ));
+                panel = panel.child(
+                    self.button(
+                        "locate-host",
+                        self.t("在实时资源表中定位", "Locate in live usage"),
+                        Some(I::ChartColumn),
+                        Tone::Selected,
+                        cx,
+                        move |s, w, cx| s.locate_host(pid, &name, w, cx),
+                    )
+                    .focusable()
+                    .tab_stop(true),
+                );
             }
         }
         let source = match svc.origin {
@@ -407,26 +418,34 @@ impl Shell {
                 panel = panel.child(text(label.clone(), 12., c.muted));
             } else if svc.availability == Availability::Present {
                 let file = svc.file.clone();
-                panel = panel.child(self.button(
-                    "signature",
-                    self.t("离线校验数字签名", "Verify signature offline"),
-                    Some(I::ShieldCheck),
-                    Tone::Neutral,
-                    cx,
-                    move |s, _, cx| s.signature_check(file.clone(), cx),
-                ));
+                panel = panel.child(
+                    self.button(
+                        "signature",
+                        self.t("离线校验数字签名", "Verify signature offline"),
+                        Some(I::ShieldCheck),
+                        Tone::Neutral,
+                        cx,
+                        move |s, _, cx| s.signature_check(file.clone(), cx),
+                    )
+                    .focusable()
+                    .tab_stop(true),
+                );
             }
         }
         panel
             .child(self.property(self.t("依赖服务", "Requires"), svc.dependencies.join(" · ")))
-            .child(self.button(
-                "save-svc",
-                self.t("保存配置快照", "Save snapshot"),
-                Some(I::Archive),
-                Tone::Neutral,
-                cx,
-                |s, _, cx| s.save_selected(cx),
-            ))
+            .child(
+                self.button(
+                    "save-svc",
+                    self.t("保存配置快照", "Save snapshot"),
+                    Some(I::Archive),
+                    Tone::Neutral,
+                    cx,
+                    |s, _, cx| s.save_selected(cx),
+                )
+                .focusable()
+                .tab_stop(true),
+            )
     }
 
     fn task_detail(&self, index: usize, cx: &Cx) -> Div {
@@ -453,6 +472,8 @@ impl Shell {
                             cx,
                             move |s, w, cx| s.editor(Some(index), w, cx),
                         )
+                        .focusable()
+                        .tab_stop(true)
                         .flex_1()
                         .px(px(6.)),
                     )
@@ -465,6 +486,8 @@ impl Shell {
                             cx,
                             move |s, _, cx| s.export_xml(index, cx),
                         )
+                        .focusable()
+                        .tab_stop(true)
                         .flex_1()
                         .px(px(6.)),
                     ),
@@ -521,14 +544,18 @@ impl Shell {
             .child(self.property(self.t("作者", "Author"), &t.author))
             .child(self.property(self.t("运行身份", "Principal"), &t.principal))
             .child(self.property(self.t("说明", "Description"), &t.description))
-            .child(self.button(
-                "save-task",
-                self.t("保存配置快照", "Save snapshot"),
-                Some(I::Archive),
-                Tone::Neutral,
-                cx,
-                |s, _, cx| s.save_selected(cx),
-            ))
+            .child(
+                self.button(
+                    "save-task",
+                    self.t("保存配置快照", "Save snapshot"),
+                    Some(I::Archive),
+                    Tone::Neutral,
+                    cx,
+                    |s, _, cx| s.save_selected(cx),
+                )
+                .focusable()
+                .tab_stop(true),
+            )
     }
     fn copy_selected(&mut self, cx: &mut Cx) {
         if let Some(t) = &self.selected {
@@ -584,6 +611,8 @@ impl Shell {
                                     s.focus.focus(w, cx);
                                 },
                             )
+                            .focusable()
+                            .tab_stop(true)
                             .px(px(5.)),
                         ),
                 )
@@ -593,14 +622,18 @@ impl Shell {
                 panel = panel.child(self.startup_buttons(None, cx));
             }
             return panel
-                .child(self.button(
-                    "save-batch",
-                    self.t("保存选中项快照", "Save snapshots"),
-                    Some(I::Archive),
-                    Tone::Neutral,
-                    cx,
-                    |s, _, cx| s.save_selected(cx),
-                ))
+                .child(
+                    self.button(
+                        "save-batch",
+                        self.t("保存选中项快照", "Save snapshots"),
+                        Some(I::Archive),
+                        Tone::Neutral,
+                        cx,
+                        |s, _, cx| s.save_selected(cx),
+                    )
+                    .focusable()
+                    .tab_stop(true),
+                )
                 .child(self.divider())
                 .children(
                     self.checked
