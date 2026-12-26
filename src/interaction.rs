@@ -1,7 +1,7 @@
 //! Small, platform-independent state machines used by the native interface.
 use nucleo_matcher::{
     Config, Matcher, Utf32Str,
-    pattern::{AtomKind, CaseMatching, Normalization, Pattern},
+    pattern::{Atom, AtomKind, CaseMatching, Normalization, Pattern},
 };
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -270,6 +270,36 @@ impl Default for QuickSearch {
     }
 }
 
+fn quick_pattern(query: &str) -> Pattern {
+    let (case, normalize, kind) = (CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
+    if query.is_ascii() || !query.contains('\\') {
+        return Pattern::new(query, case, normalize, kind);
+    }
+    // nucleo-matcher 0.3.1 doubles literal backslashes in Unicode atoms
+    // when parsing escaped spaces. Preserve its word and escaped-space rules,
+    // then pass the resulting words to the matcher literally.
+    let mut slash = false;
+    let words = query.split(|ch| {
+        let separator = ch == ' ' && !slash;
+        slash = ch == '\\';
+        separator
+    });
+    let mut pattern = Pattern::default();
+    for word in words.filter(|word| !word.is_empty()) {
+        let unescaped;
+        let word = if word.contains("\\ ") {
+            unescaped = word.replace("\\ ", " ");
+            &unescaped
+        } else {
+            word
+        };
+        pattern
+            .atoms
+            .push(Atom::new(word, case, normalize, kind, false));
+    }
+    pattern
+}
+
 impl QuickSearch {
     pub fn rank<'a>(
         &mut self,
@@ -286,12 +316,7 @@ impl QuickSearch {
         if query.is_empty() {
             return items.take(limit).enumerate().map(|(i, _)| i).collect();
         }
-        let pattern = Pattern::new(
-            query,
-            CaseMatching::Ignore,
-            Normalization::Smart,
-            AtomKind::Fuzzy,
-        );
+        let pattern = quick_pattern(query);
         let mut top = BinaryHeap::new();
         for (i, (name, alias)) in items.enumerate() {
             let mut score =

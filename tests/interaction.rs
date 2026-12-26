@@ -89,6 +89,40 @@ fn quick_jump_prefers_exact_names_and_handles_unicode_and_empty_queries() {
 }
 
 #[test]
+fn quick_jump_matches_unicode_paths_and_highlights_the_original_separators() {
+    let mut search = QuickSearch::default();
+    let path = r"\工具\Beta组\同步Sync";
+    let entries = [
+        ("同步Sync", r"\工具\Beta组\同步Sync备份"),
+        ("同步Sync", path),
+        ("同步Sync", r"\工具\其他组\同步Sync"),
+        ("清理", r"\清理"),
+    ];
+    assert_eq!(search.rank(entries, path, 4), [1, 0]);
+    let marks = search.highlights(path);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(&path[marks[0].clone()], path);
+    assert_eq!(search.rank(entries, r"\清理", 4), [3]);
+    let root = entries[3].1;
+    let marks = search.highlights(root);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(&root[marks[0].clone()], root);
+    let query = r"Beta组\同步";
+    assert_eq!(search.rank([entries[1], entries[2]], query, 2), [0]);
+    let ranges = search.highlights(path);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(&path[ranges[0].clone()], query);
+}
+
+#[test]
+fn quick_jump_keeps_literal_spaces_and_independent_words_in_unicode_path_queries() {
+    let mut search = QuickSearch::default();
+    let entries = [("A", r"\测试组\Daily Sync"), ("B", r"\测试组\DailySync")];
+    assert_eq!(search.rank(entries, r"Daily\ Sync  测试组\", 2), [0]);
+    assert_eq!(search.rank(entries, r"\测试组\Daily Sync", 2)[0], 0);
+}
+
+#[test]
 fn tour_can_go_back_and_finishes_only_after_the_safety_step() {
     let first = Guide::default();
     assert_eq!(first.previous(), first);
