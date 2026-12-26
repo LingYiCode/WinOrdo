@@ -86,7 +86,7 @@ public static class WinOrdoSearchTest {
 
     // Check the blue, violet and teal panels away from the logo, dial and satellites.
     // The centre artwork can change independently of the current step.
-    static void CheckStep(Process child, int expected) {
+    static int StepScore(Process child, int expected) {
         var h = Window(child);
         Rect r;
         if (!GetClientRect(h, out r)) throw new Exception("Missing tour bounds.");
@@ -107,8 +107,13 @@ public static class WinOrdoSearchTest {
                     if (expected == 2 && p.B-p.G>50 && p.G-p.R<25) score++;
                     if (expected == 3 && p.G-p.R>60 && p.B-p.G<22) score++;
                 }
-            if (score<80) throw new Exception("Expected tour step " + expected + ", matched " + score + "/121.");
+            return score;
         }
+    }
+
+    static void CheckStep(Process child, int expected) {
+        int score = StepScore(child,expected);
+        if (score<80) throw new Exception("Expected tour step " + expected + ", matched " + score + "/121.");
     }
 
     static void TourOption(Process child, bool density) {
@@ -431,6 +436,38 @@ public static class WinOrdoSearchTest {
         ExpectFile(prefs,"reduced_motion = false");
     }
 
+    static void GuideKeyboard(Process child, string data) {
+        string config = System.IO.Path.Combine(data,"config.toml");
+        string prefs = System.IO.Path.Combine(data,"interface.toml");
+        ExpectFile(config,"language = \"zh\"");
+        ExpectFile(config,"theme = \"light\"");
+        ExpectFile(prefs,"guide_completed = true");
+        ExpectFile(prefs,"reduced_motion = false");
+        ExpectFile(prefs,"dense_rows = false");
+
+        Key(child,112); // F1 replays Welcome with focus on the dialog.
+        CheckStep(child,1);
+        Action<int,int,int> choose = (step,tabs,key) => {
+            for (int i=0; i<tabs; i++) Key(child,9);
+            CheckStep(child,step); // Never activate a control outside the expected guide page.
+            Key(child,key);
+        };
+        choose(1,4,13); // English, Enter
+        ExpectFile(config,"language = \"en\"");
+        choose(1,3,32); // Dark, Space
+        ExpectFile(config,"theme = \"dark\"");
+        ExpectFile(config,"language = \"en\"");
+        choose(1,3,13); // Reduced motion, Enter
+        ExpectFile(prefs,"reduced_motion = true");
+        Key(child,39); // Right moves to Explore and resets focus to the dialog.
+        CheckStep(child,2);
+        choose(2,6,32); // Compact rows, Space
+        ExpectFile(prefs,"dense_rows = true");
+        ExpectFile(prefs,"reduced_motion = true");
+        Key(child,27);
+        if (StepScore(child,2)>=80) throw new Exception("Esc did not dismiss the replayed tour.");
+    }
+
     public static void CheckShortcuts(string path) {
         var start = new ProcessStartInfo(path,"--no-activate");
         start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
@@ -544,6 +581,8 @@ public static class WinOrdoSearchTest {
                 click(166,498); // Cancel at the lower left of the initial form.
                 if (heading()!=tasks || pathLabel())
                     throw new Exception("Cancel did not close the new task editor.");
+
+                GuideKeyboard(child,System.IO.Path.Combine(start.WorkingDirectory,"winordo-data"));
             } finally {
                 if (!child.HasExited) {
                     child.CloseMainWindow();
@@ -786,6 +825,7 @@ try {
         Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'refresh_seconds = 0')
         if ($CheckShortcuts) {
             Add-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value 'language = "zh"'
+            Add-Content -LiteralPath $prefs -Encoding Ascii -Value 'dense_rows = false'
         }
     } elseif ($MeasureInteractions) {
         $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
@@ -824,7 +864,7 @@ try {
         throw 'Navigation unexpectedly created a history database.'
     }
     if ($CheckShortcuts) {
-        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true }
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {
