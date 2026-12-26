@@ -7,8 +7,12 @@ use gpui_kit::component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::Scrollbar,
+    tooltip::Tooltip,
 };
 use winordo::analysis::Issue;
+
+const STATE_WIDTH: f32 = 84.;
+const SEARCH_ICON_SIZE: f32 = 18.;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Sort {
@@ -34,6 +38,18 @@ pub(super) struct Filter {
 }
 
 impl Filter {
+    // Keep the whole group together. A process or time constraint takes
+    // substantially more room than a single dropdown, especially in English.
+    fn in_header(&self, page: Page, compact: bool, wide: bool) -> bool {
+        match page {
+            Page::Services => !compact && (self.pid.is_none() || wide),
+            Page::Tasks => !compact,
+            Page::Timeline => !compact && self.hour.is_none() && self.span.is_none(),
+            Page::Search | Page::Optimizer => true,
+            _ => false,
+        }
+    }
+
     fn span(&self) -> Option<winordo::usage::TimeSpan> {
         self.span.map(|mut v| {
             if self.wider {
@@ -573,7 +589,11 @@ impl Shell {
             )),
             _ => {}
         }
-        let mut row = line().w_full().gap_2().flex_shrink_0();
+        let inline = self.filter.in_header(self.page, self.compact, self.wide);
+        let mut row = line()
+            .gap(px(design::BUTTON_GAP))
+            .flex_shrink_0()
+            .when(!inline, |row| row.w_full().flex_wrap());
         let mut filtered = false;
         for (kind, current, labels) in choices {
             filtered |= current > 0;
@@ -679,19 +699,24 @@ impl Shell {
                 ));
         }
         if filtered {
-            row = row.child(self.button(
-                "reset",
-                self.t("重置", "Reset"),
-                None,
-                Tone::Quiet,
-                cx,
-                |s, _, _| {
-                    s.filter.clear_constraints();
-                    s.history_checked.clear();
-                    s.checked.clear();
-                    s.rebuild(true);
-                },
-            ));
+            let clear = self.t("清除筛选", "Clear filters");
+            let help = if self.query.trim().is_empty() {
+                clear
+            } else {
+                self.t("清除筛选，保留搜索", "Clear filters and keep the search")
+            };
+            row = row.child(
+                self.button(
+                    "reset",
+                    if inline { "" } else { clear },
+                    Some(I::Close),
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| s.clear_list_filters(w, cx),
+                )
+                .aria_label(help)
+                .tooltip(move |w, cx| Tooltip::new(help).build(w, cx)),
+            );
         }
         if self.page == Page::Timeline && self.filter.span.is_none() {
             row = row.child(
@@ -732,35 +757,73 @@ impl Shell {
                 }
             }
         }
-        row.child(spacer())
-            .when(
-                !self.query.is_empty()
-                    && self.hidden_matches > 0
-                    && !self.rows.is_empty()
-                    && !self.compact,
-                |row| {
-                    let n = self.hidden_matches;
-                    let hidden = if self.en() {
-                        format!("{n} hidden by filters")
-                    } else {
-                        format!("{n} 项被筛选隐藏")
-                    };
-                    row.child(text(hidden, 12., c.muted).truncate())
-                },
+        let visible = self.rows.len();
+        let hidden = self.hidden_matches;
+        let count = if hidden > 0 {
+            if en {
+                format!("{visible} shown · {hidden} hidden")
+            } else {
+                format!("显示 {visible} 项 · 隐藏 {hidden} 项")
+            }
+        } else if en {
+            format!("{visible} {}", if visible == 1 { "item" } else { "items" })
+        } else {
+            format!("{visible} 项")
+        };
+        row.when(!inline, |row| row.child(spacer()))
+            .when(inline && self.page != Page::Search, |row| {
+                row.child(div().w(px(1.)).h(px(16.)).mx_1().bg(c.line))
+            })
+            .child(
+                text(count, design::CAPTION, c.muted)
+                    .font_features(design::tabular())
+                    .whitespace_nowrap()
+                    .flex_shrink_0(),
             )
+    }
+
+    fn clear_list_filters(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.filter.clear_constraints();
+        self.checked.clear();
+        self.history_checked.clear();
+        self.rebuild(true);
+        self.focus.focus(w, cx);
+    }
+
+    fn batch_checkbox(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<gpui::SharedString>,
+        checked: gpui::Toggled,
+    ) -> Stateful<Div> {
+        let c = self.c;
+        line()
+            .id(id)
+            .role(gpui::Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(checked)
+            .cursor_pointer()
+            .size(px(24.))
+            .flex_shrink_0()
+            .justify_center()
+            .rounded(px(design::RADIUS_CONTROL))
+            .hover(move |s| s.bg(c.hover))
             .child(
                 line()
-                    .gap(px(4.))
-                    .px_2()
-                    .h(px(25.))
-                    .rounded_full()
-                    .bg(c.tint)
-                    .flex_shrink_0()
-                    .child(
-                        strong(self.rows.len().to_string(), 13., c.accent)
-                            .font_features(design::tabular()),
-                    )
-                    .child(text(self.t("项", "items"), design::CAPTION, c.accent)),
+                    .size(px(15.))
+                    .justify_center()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c.subtle)
+                    .when(checked != gpui::Toggled::False, |s| {
+                        s.bg(c.primary).border_color(c.primary)
+                    })
+                    .when(checked == gpui::Toggled::True, |s| {
+                        s.child(icon(I::Check, 13., gpui::white()))
+                    })
+                    .when(checked == gpui::Toggled::Mixed, |s| {
+                        s.child(div().w(px(8.)).h(px(2.)).bg(gpui::white()))
+                    }),
             )
     }
 
@@ -783,39 +846,47 @@ impl Shell {
                 self.checked.len()
             };
             let all = count == self.rows.len() && count > 0;
+            let toggle = if all {
+                self.t("清空选择", "Clear selection")
+            } else {
+                self.t("选择全部结果", "Select all results")
+            };
             head = head.child(
-                line()
-                    .id("select-all")
-                    .cursor_pointer()
-                    .size(px(22.))
-                    .justify_center()
-                    .child(icon(
-                        if all { I::SquareCheck } else { I::Square },
-                        16.,
-                        if all { c.accent } else { c.subtle },
-                    ))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.checked.clear();
-                        s.history_checked.clear();
-                        cx.notify();
-                        if !all {
-                            for row in &s.rows {
-                                if let Row::History(i) = row {
-                                    s.history_checked.insert(s.records[*i].id);
-                                } else if let Some(target) = s.row_target(*row) {
-                                    s.checked.insert(target);
-                                }
+                self.batch_checkbox(
+                    "select-all",
+                    toggle,
+                    if count > 0 && !all {
+                        gpui::Toggled::Mixed
+                    } else {
+                        all.into()
+                    },
+                )
+                .tooltip(move |w, cx| Tooltip::new(toggle).build(w, cx))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.checked.clear();
+                    s.history_checked.clear();
+                    if !all {
+                        for row in &s.rows {
+                            if let Row::History(i) = row {
+                                s.history_checked.insert(s.records[*i].id);
+                            } else if let Some(target) = s.row_target(*row) {
+                                s.checked.insert(target);
                             }
                         }
-                    })),
+                    }
+                    cx.notify();
+                })),
             );
         }
         let is_services = self.page == Page::Services;
         let is_search = self.page == Page::Search;
         if matches!(self.page, Page::Services | Page::Tasks | Page::Search) {
+            if is_search {
+                head = head.child(div().w(px(SEARCH_ICON_SIZE)).flex_shrink_0());
+            }
             for (i, (label, kind, width)) in [
                 (self.t("名称", "Name"), Sort::Name, 0.),
-                (self.t("状态", "State"), Sort::Status, 84.),
+                (self.t("状态", "State"), Sort::Status, STATE_WIDTH),
                 (
                     if is_services {
                         self.t("启动类型", "Startup")
@@ -849,7 +920,7 @@ impl Shell {
                         .cursor_pointer()
                         .h_full()
                         .when(width == 0., |s| s.flex_1())
-                        .when(width > 0., |s| s.w(px(width)))
+                        .when(width > 0., |s| s.w(px(width)).flex_shrink_0())
                         .hover(move |v| v.bg(c.hover))
                         .child(strong(
                             label,
@@ -1029,12 +1100,12 @@ impl Shell {
         let target = self.row_target(r);
         let (active, checked) = match r {
             Row::History(j) => (
-                self.history_id == Some(self.records[j].id),
+                self.history_checked.is_empty() && self.history_id == Some(self.records[j].id),
                 self.history_checked.contains(&self.records[j].id),
             ),
             Row::Event(_) | Row::Issue(_) => (self.list_cursor == Some(i), false),
             _ => (
-                target == self.selected,
+                self.checked.is_empty() && target == self.selected,
                 target.as_ref().is_some_and(|t| self.checked.contains(t)),
             ),
         };
@@ -1081,17 +1152,9 @@ impl Shell {
             }))
             .on_click(cx.listener(move |s, _, w, cx| s.select_row(r, w, cx)));
         if matches!(self.page, Page::Services | Page::Tasks | Page::History) {
+            let name = target.as_ref().map(Target::name).unwrap_or_default();
             row = row.child(
-                line()
-                    .id(("check", i))
-                    .size(px(22.))
-                    .justify_center()
-                    .flex_shrink_0()
-                    .child(icon(
-                        if checked { I::SquareCheck } else { I::Square },
-                        16.,
-                        if checked { c.accent } else { c.subtle },
-                    ))
+                self.batch_checkbox(("check", i), name.to_owned(), checked.into())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         if let Row::History(j) = r {
@@ -1151,7 +1214,7 @@ impl Shell {
                     });
                 row = row
                     .when(self.page == Page::Search, |l| {
-                        l.child(icon(symbol, 18., c.accent))
+                        l.child(icon(symbol, SEARCH_ICON_SIZE, c.accent))
                     })
                     .child(
                         stack()
@@ -1179,7 +1242,17 @@ impl Shell {
                                 )
                             }),
                     )
-                    .child(line().w(px(84.)).flex_shrink_0().child(pill(label, color)));
+                    .child(
+                        line()
+                            .w(px(STATE_WIDTH))
+                            .gap(px(design::PILL_GAP))
+                            .flex_shrink_0()
+                            .child(dot(color))
+                            .child(
+                                text(label, design::CAPTION + self.reading_step(), c.muted)
+                                    .whitespace_nowrap(),
+                            ),
+                    );
                 if !self.compact && self.page != Page::Search {
                     let service = self.page == Page::Services;
                     row = row.child(
@@ -1466,13 +1539,7 @@ impl Shell {
                 Some(I::ListFilter),
                 Tone::Selected,
                 cx,
-                |s, w, cx| {
-                    s.filter.clear_constraints();
-                    s.checked.clear();
-                    s.history_checked.clear();
-                    s.rebuild(true);
-                    s.focus.focus(w, cx);
-                },
+                |s, w, cx| s.clear_list_filters(w, cx),
             ));
         }
         if searched {
@@ -1624,7 +1691,11 @@ impl Shell {
         } else {
             area.child(table)
         };
-        let mut view = stack().flex_1().gap(px(12.));
+        let mut view = stack().flex_1().gap(px(if self.short {
+            design::PAGE_SHORT_GAP
+        } else {
+            design::PAGE_GAP
+        }));
         if self.page == Page::Optimizer {
             let tip = self.t(
                 "建议仅供排查。文件不存在不代表软件已卸载，调整前请核实服务用途与依赖。",
@@ -1635,42 +1706,32 @@ impl Shell {
         if self.page == Page::Timeline && self.filter.span.is_some() {
             view = view.child(self.review_context(cx));
         }
-        view.child(self.filters(cx)).child(area)
+        view.when(
+            !self.filter.in_header(self.page, self.compact, self.wide),
+            |v| v.child(self.filters(cx)),
+        )
+        .child(area)
     }
 
     pub(super) fn toolbar(&self, cx: &Cx) -> Vec<AnyElement> {
         let mut items = vec![];
+        let inline = self.filter.in_header(self.page, self.compact, self.wide);
         match self.page {
             Page::Home => {
-                let st = &self.index.stats;
-                if self.data.collected_at > 0 && !self.compact {
-                    items.push(
-                        line()
-                            .gap_2()
-                            .child(icon(I::Server, 15., self.c.muted))
-                            .child(text(
-                                format!(
-                                    "{} {}  ·  {} {}",
-                                    self.t("服务总数", "Services"),
-                                    self.data.services.len(),
-                                    self.t("已禁用", "Disabled"),
-                                    st.disabled
-                                ),
-                                13.,
-                                self.c.muted,
-                            ))
-                            .into_any_element(),
-                    );
-                }
+                let drop_hint = self.t(
+                    "拖入应用图标，查看相关服务和计划任务",
+                    "Drop an app icon to find its services and scheduled tasks",
+                );
                 items.push(
                     self.button(
                         "check-source",
-                        self.t("拖入图标查应用服务", "Drop an app to find services"),
+                        self.t("查应用服务", "App services"),
                         Some(I::FolderInput),
                         Tone::Selected,
                         cx,
                         |s, w, cx| s.navigate(Page::Sources, w, cx),
                     )
+                    .tooltip(move |w, cx| Tooltip::new(drop_hint).build(w, cx))
                     .into_any_element(),
                 );
                 items.push(
@@ -1696,22 +1757,36 @@ impl Shell {
                     .into_any_element(),
                 );
             }
-            Page::Trace | Page::Timeline => items.push(
-                self.segments(
-                    "activity-mode",
-                    [
-                        self.t("活动列表", "Activity"),
-                        self.t("闪窗排查", "Window trace"),
-                    ],
-                    usize::from(self.page == Page::Trace),
-                    cx,
-                    |s, i, w, cx| {
-                        s.navigate(if i == 0 { Page::Timeline } else { Page::Trace }, w, cx)
-                    },
-                )
-                .into_any_element(),
-            ),
+            Page::Trace | Page::Timeline => {
+                items.push(
+                    self.segments(
+                        "activity-mode",
+                        [
+                            self.t("活动列表", "Activity"),
+                            self.t("闪窗排查", "Window trace"),
+                        ],
+                        usize::from(self.page == Page::Trace),
+                        cx,
+                        |s, i, w, cx| {
+                            s.navigate(if i == 0 { Page::Timeline } else { Page::Trace }, w, cx)
+                        },
+                    )
+                    .into_any_element(),
+                );
+                items.push(spacer().into_any_element());
+            }
             Page::Tasks => {
+                if inline {
+                    items.push(self.filters(cx).into_any_element());
+                    items.push(
+                        div()
+                            .w(px(1.))
+                            .h(px(18.))
+                            .mx_1()
+                            .bg(self.c.line)
+                            .into_any_element(),
+                    );
+                }
                 items.push(
                     self.button(
                         "import-xml",
@@ -1775,19 +1850,6 @@ impl Shell {
             Page::Graph => return self.graph_tools(cx),
             Page::History => return self.history_tools(cx),
             Page::Services | Page::Hosts => {
-                if self.page == Page::Services {
-                    items.push(
-                        self.button(
-                            "browse-graph",
-                            self.t("查看依赖", "Dependencies"),
-                            Some(I::Waypoints),
-                            Tone::Neutral,
-                            cx,
-                            |s, w, cx| s.show_graph(w, cx),
-                        )
-                        .into_any_element(),
-                    );
-                }
                 items.push(
                     self.segments(
                         "host-mode",
@@ -1800,8 +1862,12 @@ impl Shell {
                     )
                     .into_any_element(),
                 );
+                items.push(spacer().into_any_element());
             }
             _ => {}
+        }
+        if self.page != Page::Tasks && inline {
+            items.push(self.filters(cx).into_any_element());
         }
         items
     }
@@ -1811,6 +1877,38 @@ impl Shell {
 mod tests {
     use super::*;
     use winordo::usage::TimeSpan;
+
+    #[test]
+    fn compact_views_keep_filter_menus_below_the_title_and_view_switch() {
+        let filter = Filter::default();
+        for en in [false, true] {
+            let narrow = design::layout(880., 590., en);
+            let normal = design::layout(1120., 750., en);
+            for page in [Page::Services, Page::Tasks, Page::Timeline] {
+                assert!(!filter.in_header(page, narrow.compact, narrow.wide));
+                assert!(filter.in_header(page, normal.compact, normal.wide));
+            }
+            assert!(filter.in_header(Page::Search, narrow.compact, narrow.wide));
+            assert!(!filter.in_header(Page::Hosts, normal.compact, normal.wide));
+        }
+    }
+
+    #[test]
+    fn process_and_time_filters_get_space_for_their_extra_controls() {
+        let mut f = Filter {
+            pid: Some(1278),
+            ..Default::default()
+        };
+        assert!(!f.in_header(Page::Services, false, false));
+        assert!(f.in_header(Page::Services, false, true));
+        f.clear_constraints();
+        assert!(f.in_header(Page::Services, false, false));
+        f.span = Some(TimeSpan {
+            start: 20,
+            end: 200,
+        });
+        assert!(!f.in_header(Page::Timeline, false, true));
+    }
 
     #[test]
     fn widening_is_reversible_and_never_accumulates_or_overflows() {

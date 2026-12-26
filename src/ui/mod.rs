@@ -930,6 +930,12 @@ impl Render for Shell {
             Page::Settings => self.settings(window, cx),
             _ => self.list_view(cx),
         };
+        // Sibling views share a switch. Keep both targets stationary even
+        // when the new heading is longer or the data pane is still arriving.
+        let paired = matches!(
+            self.page,
+            Page::Services | Page::Hosts | Page::Timeline | Page::Trace
+        );
         let page = stack()
             .flex_1()
             .w_full()
@@ -945,9 +951,14 @@ impl Render for Shell {
                     .flex_shrink_0()
                     .child(
                         strong(self.page.label(self.en()), design::HEADING, c.text)
+                            .when(paired, |el| {
+                                el.w(px(if self.en() { 154. } else { 114. }))
+                                    .flex_shrink_0()
+                                    .mr_1()
+                            })
                             .whitespace_nowrap(),
                     )
-                    .child(spacer())
+                    .when(!paired && self.page != Page::Graph, |el| el.child(spacer()))
                     .when(!preview && self.page == Page::Settings, |el| {
                         el.child(self.preference_status())
                     })
