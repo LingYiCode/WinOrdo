@@ -3,7 +3,7 @@ name = "winordo"
 version = "0.2.5"
 edition = "2024"
 rust-version = "1.100"
-description = "WinOrdo · 时序 — Windows services and scheduled tasks"
+description = "WinOrdo · 时序 — Windows services and scheduled tasks, Linux systemd services and timers"
 license = "AGPL-3.0-only"
 repository = "https://github.com/LingYiCode/WinOrdo"
 
@@ -19,14 +19,19 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 toml = "1"
 unicode-segmentation = "1"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 gpui = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+
+[target.'cfg(windows)'.dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
-image = { version = "0.25", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

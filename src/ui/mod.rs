@@ -1,4 +1,5 @@
 mod calendar;
+mod common;
 mod dashboard;
 mod design;
 mod detail;
@@ -20,6 +21,7 @@ mod trace;
 
 use anyhow::{Context as _, Result};
 use chrono::{Local, NaiveDate};
+use common::*;
 use dialogs::Dialog;
 use gpui::{
     Animation, AnimationExt, App, Bounds, Context, Div, Entity, FocusHandle, Focusable,

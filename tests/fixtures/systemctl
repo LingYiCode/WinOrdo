@@ -1,0 +1,38 @@
+#!/bin/bash
+# Only the window test can enable this standalone fake. Never call systemd.
+set -eu
+: "${WINORDO_TEST_LOG:?}"
+[[ $1 == --user || $1 == --system ]]
+[[ $2 == --no-pager && $3 == --no-ask-password && $4 == --full ]]
+printf '%s %s %s\n' "$1" "$5" "${!#}" >> "$WINORDO_TEST_LOG"
+case $5 in
+    list-units)
+        echo 'alpha.service loaded inactive dead First service'
+        echo 'beta.service loaded failed failed Second service'
+        echo 'demo.timer loaded active waiting Daily timer'
+        ;;
+    list-unit-files)
+        echo 'alpha.service disabled disabled'
+        echo 'beta.service enabled enabled'
+        echo 'demo.timer enabled enabled'
+        ;;
+    list-timers)
+        echo 'Sun 2026-12-27 10:00:00 UTC 5h left - - demo.timer alpha.service'
+        ;;
+    show)
+        echo "Id=${!#}"
+        echo 'Description=Example detail'
+        echo 'LoadState=loaded'
+        echo 'UnitFileState=disabled'
+        echo 'CanStart=yes'
+        echo 'CanStop=yes'
+        echo 'RefuseManualStart=no'
+        echo 'RefuseManualStop=no'
+        echo 'FragmentPath=/example/units'
+        echo 'Requires=other.target'
+        echo 'After=network.target'
+        echo 'WantedBy=default.target'
+        ;;
+    start) [[ $# -eq 7 && $6 == -- && $7 == alpha.service && $1 == --system ]] ;;
+    *) exit 1 ;;
+esac
