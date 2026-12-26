@@ -1,9 +1,67 @@
 use super::*;
+use gpui_kit::component::tooltip::Tooltip;
 use windows::core::HRESULT;
 use winordo::changes::Action;
 
 fn shown(s: &str) -> &str {
     if s.trim().is_empty() { "—" } else { s }
+}
+
+// A mixed selection offers a command when at least one item can use it.
+// Plan::prepare still checks every target and reports skipped items at review.
+fn service_commands(items: &[&Service]) -> Vec<Action> {
+    [
+        Action::Start,
+        Action::Restart,
+        Action::Pause,
+        Action::Resume,
+        Action::Stop,
+    ]
+    .into_iter()
+    .filter(|command| {
+        items.iter().any(|s| {
+            let Some(startup) = s.startup else {
+                return false;
+            };
+            let active = matches!(s.state, State::Running | State::Paused);
+            match command {
+                Action::Start => s.state == State::Stopped && startup != Startup::Disabled,
+                Action::Restart => active && s.can_stop && startup != Startup::Disabled,
+                Action::Pause => s.state == State::Running && s.can_pause,
+                Action::Resume => s.state == State::Paused && s.can_pause,
+                Action::Stop => active && s.can_stop,
+                _ => false,
+            }
+        })
+    })
+    .collect()
+}
+
+fn task_commands(items: &[&Task]) -> Vec<Action> {
+    [
+        Action::RunTask,
+        Action::StopTask,
+        Action::Enable(true),
+        Action::Enable(false),
+        Action::DeleteTask,
+    ]
+    .into_iter()
+    .filter(|command| {
+        items.iter().any(|task| {
+            let Some(enabled) = task.enabled else {
+                return false;
+            };
+            task.xml.is_some()
+                && match command {
+                    Action::RunTask => enabled && task.state == State::Ready,
+                    Action::StopTask => task.state == State::Running,
+                    Action::Enable(next) => enabled != *next,
+                    Action::DeleteTask => matches!(task.state, State::Ready | State::Disabled),
+                    _ => false,
+                }
+        })
+    })
+    .collect()
 }
 
 impl Shell {
@@ -72,144 +130,163 @@ impl Shell {
         div().w_full().h(px(1.)).flex_shrink_0().bg(self.c.line)
     }
 
-    fn actions(
-        &self,
-        on_service: bool,
-        state: Option<State>,
-        can_stop: bool,
-        can_pause: bool,
-        enabled: Option<bool>,
-        cx: &Cx,
-    ) -> Div {
-        let batch = state.is_none();
-        let mut group = line().flex_wrap().gap(px(7.)).flex_shrink_0();
-        let mut options = vec![];
-        if on_service {
-            if batch || state == Some(State::Stopped) {
-                options.push((
-                    self.t("启动", "Start"),
-                    I::Play,
-                    Action::Start,
-                    Tone::Primary,
-                ));
-            }
-            if can_stop {
-                options.push((
-                    self.t("停止", "Stop"),
-                    I::Square,
-                    Action::Stop,
-                    Tone::Danger,
-                ));
-                options.push((
-                    self.t("重启", "Restart"),
-                    I::RotateCw,
-                    Action::Restart,
-                    Tone::Neutral,
-                ));
-            }
-            if can_pause {
-                if batch || state == Some(State::Running) {
-                    options.push((
-                        self.t("暂停", "Pause"),
-                        I::Pause,
-                        Action::Pause,
-                        Tone::Neutral,
-                    ));
-                }
-                if batch || state == Some(State::Paused) {
-                    options.push((
-                        self.t("恢复", "Resume"),
-                        I::Play,
-                        Action::Resume,
-                        Tone::Neutral,
-                    ));
-                }
-            }
-        } else {
-            if batch || (enabled == Some(true) && state == Some(State::Ready)) {
-                options.push((
-                    self.t("立即运行", "Run now"),
-                    I::Play,
-                    Action::RunTask,
-                    Tone::Primary,
-                ));
-            }
-            if batch || state == Some(State::Running) {
-                options.push((
-                    self.t("停止", "Stop"),
-                    I::Square,
-                    Action::StopTask,
-                    Tone::Danger,
-                ));
-            }
-            if batch || enabled == Some(false) {
-                options.push((
-                    self.t("启用", "Enable"),
-                    I::CircleCheck,
-                    Action::Enable(true),
-                    Tone::Neutral,
-                ));
-            }
-            if batch || enabled == Some(true) {
-                options.push((
-                    self.t("禁用", "Disable"),
-                    I::Ban,
-                    Action::Enable(false),
-                    Tone::Neutral,
-                ));
-            }
-            options.push((
-                self.t("删除", "Delete"),
-                I::Delete,
-                Action::DeleteTask,
-                Tone::Danger,
-            ));
+    fn actions(&self, commands: Vec<Action>, cx: &Cx) -> Option<Div> {
+        if commands.is_empty() {
+            return None;
         }
-        for (i, (label, ico, op, tone)) in options.into_iter().enumerate() {
-            group =
-                group.child(
-                    self.button(("op", i), label, Some(ico), tone, cx, move |s, _, _| {
-                        s.propose(op.clone())
-                    }),
+        let mut group = line()
+            .flex_wrap()
+            .gap(px(design::BUTTON_GAP))
+            .flex_shrink_0();
+        for op in commands {
+            let (label, ico, tone) = match op {
+                Action::Start => (self.t("启动", "Start"), I::Play, Tone::Primary),
+                Action::Restart => (self.t("重启", "Restart"), I::RotateCw, Tone::Neutral),
+                Action::Pause => (self.t("暂停", "Pause"), I::Pause, Tone::Neutral),
+                Action::Resume => (self.t("恢复", "Resume"), I::Play, Tone::Neutral),
+                Action::Stop | Action::StopTask => {
+                    (self.t("停止", "Stop"), I::Square, Tone::Danger)
+                }
+                Action::RunTask => (self.t("立即运行", "Run now"), I::Play, Tone::Primary),
+                Action::Enable(true) => (self.t("启用", "Enable"), I::CircleCheck, Tone::Neutral),
+                Action::Enable(false) => (self.t("禁用", "Disable"), I::Ban, Tone::Neutral),
+                Action::DeleteTask => (self.t("删除", "Delete"), I::Delete, Tone::Danger),
+                Action::Startup(_) | Action::WriteTask(_) => continue,
+            };
+            let id = if op == Action::Enable(false) {
+                "disable"
+            } else {
+                op.label()
+            };
+            if op == Action::DeleteTask {
+                group = group.child(spacer());
+            }
+            group = group.child(
+                self.button(id, label, Some(ico), tone, cx, move |s, _, _| {
+                    s.propose(op.clone())
+                })
+                .px(px(8.)),
+            );
+        }
+        Some(group)
+    }
+
+    fn startup_buttons(&self, current: Option<Startup>, cx: &Cx) -> Div {
+        let mut group = stack()
+            .flex_shrink_0()
+            .gap(px(design::BUTTON_GAP))
+            .child(strong(
+                self.t("启动类型", "Startup type"),
+                design::CONTROL_FONT_SIZE,
+                self.c.text,
+            ));
+        // Two equal columns keep both languages stable when the split is dragged.
+        for modes in [
+            [Startup::Automatic, Startup::Delayed],
+            [Startup::Manual, Startup::Disabled],
+        ] {
+            let mut row = line().w_full().gap(px(design::BUTTON_GAP));
+            for mode in modes {
+                let active = current == Some(mode);
+                row = row.child(
+                    self.button(
+                        ("type", mode as usize),
+                        if mode == Startup::Disabled && !active {
+                            self.t("禁用", "Disable")
+                        } else {
+                            self.startup(Some(mode))
+                        },
+                        None,
+                        if active {
+                            Tone::Selected
+                        } else {
+                            Tone::Neutral
+                        },
+                        cx,
+                        move |s, _, _| {
+                            if !active {
+                                s.propose(Action::Startup(mode));
+                            }
+                        },
+                    )
+                    .flex_1()
+                    .px(px(6.))
+                    .when(active, |el| {
+                        el.child(line().absolute().left(px(6.)).child(icon(
+                            I::Check,
+                            13.,
+                            self.c.accent,
+                        )))
+                    })
+                    .aria_toggled(active.into()),
                 );
+            }
+            group = group.child(row);
         }
         group
     }
 
-    fn startup_buttons(&self, current: Option<Startup>, cx: &Cx) -> Div {
-        let mut types = line().gap(px(6.)).flex_wrap();
-        for (i, mode) in [
-            Startup::Automatic,
-            Startup::Delayed,
-            Startup::Manual,
-            Startup::Disabled,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let active = current == Some(mode);
-            types = types.child(self.button(
-                ("type", i),
-                self.startup(Some(mode)),
-                None,
-                if active {
-                    Tone::Selected
-                } else {
-                    Tone::Neutral
-                },
-                cx,
-                move |s, _, _| {
-                    if !active {
-                        s.propose(Action::Startup(mode));
-                    }
-                },
-            ));
+    fn item_heading(
+        &self,
+        state: State,
+        title: &str,
+        subtitle: &str,
+        service: bool,
+        cx: &Cx,
+    ) -> Div {
+        let c = self.c;
+        let (label, color) = self.state(state);
+        let copy = if service {
+            self.t("复制服务名称", "Copy service name")
+        } else {
+            self.t("复制任务路径", "Copy task path")
+        };
+        let mut tools = line().gap(px(3.)).child(pill(label, color)).child(spacer());
+        if service {
+            tools = tools.child(
+                self.button(
+                    "browse-graph",
+                    self.t("查看依赖", "Dependencies"),
+                    Some(I::Waypoints),
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| s.show_graph(w, cx),
+                )
+                .focusable()
+                .tab_stop(true)
+                .px(px(5.)),
+            );
         }
+        tools = tools.child(
+            self.button(
+                if service { "copy-service" } else { "copy-task" },
+                "",
+                Some(I::Copy),
+                Tone::Quiet,
+                cx,
+                |s, _, cx| s.copy_selected(cx),
+            )
+            .aria_label(copy)
+            .focusable()
+            .tab_stop(true)
+            .tooltip(move |w, cx| Tooltip::new(copy).build(w, cx)),
+        );
         stack()
             .flex_shrink_0()
-            .gap_2()
-            .child(strong(self.t("启动类型", "Startup type"), 13., self.c.text))
-            .child(types)
+            .gap(px(3.))
+            .child(tools)
+            .child(
+                c.matched_text(title.to_owned(), &self.query, 16., c.text)
+                    .font_weight(gpui::FontWeight::SEMIBOLD),
+            )
+            .when(!subtitle.is_empty() && title != subtitle, |heading| {
+                heading.child(c.matched_text(
+                    subtitle.to_owned(),
+                    &self.query,
+                    design::CAPTION,
+                    c.muted,
+                ))
+            })
     }
 
     fn signature_check(&mut self, path: String, cx: &Cx) {
@@ -243,37 +320,31 @@ impl Shell {
 
     fn service_detail(&self, svc: &Service, cx: &Cx) -> Div {
         let c = self.c;
-        let (label, color) = self.state(svc.state);
+        let title = if svc.display.is_empty() {
+            &svc.name
+        } else {
+            &svc.display
+        };
         let mut panel = stack()
-            .p(px(16.))
-            .gap(px(13.))
+            .p(px(14.))
+            .gap(px(10.))
             .flex_shrink_0()
-            .child(
-                line()
-                    .gap_2()
-                    .child(icon(I::Boxes, 18., c.accent))
-                    .child(pill(label, color))
-                    .child(spacer())
-                    .child(self.button(
-                        "copy-service",
-                        self.t("复制名称", "Copy"),
-                        Some(I::Copy),
-                        Tone::Quiet,
-                        cx,
-                        |s, _, cx| s.copy_selected(cx),
-                    )),
-            )
-            .child(
-                stack()
-                    .gap_1()
-                    .child(strong(svc.display.clone(), 17., c.text))
-                    .child(text(svc.name.clone(), 12., c.muted)),
-            );
-        if svc.startup.is_some() {
+            .child(self.item_heading(svc.state, title, &svc.name, true, cx));
+        if let Some(startup) = svc.startup {
             panel = panel
-                .child(self.actions(true, Some(svc.state), svc.can_stop, svc.can_pause, None, cx))
+                .children(self.actions(service_commands(&[svc]), cx))
                 .child(self.divider())
-                .child(self.startup_buttons(svc.startup, cx));
+                .child(self.startup_buttons(Some(startup), cx));
+            if startup == Startup::Disabled && svc.state == State::Stopped {
+                panel = panel.child(text(
+                    self.t(
+                        "请先更改启动类型，再启动此服务。",
+                        "Change the startup type before starting this service.",
+                    ),
+                    design::CAPTION,
+                    c.muted,
+                ));
+            }
         }
         if let Some(error) = &svc.config_error {
             panel = panel.child(text(error.clone(), 12., c.warn));
@@ -361,55 +432,43 @@ impl Shell {
     fn task_detail(&self, index: usize, cx: &Cx) -> Div {
         let c = self.c;
         let t = &self.data.tasks[index];
-        let (label, color) = self.state(t.state);
         let mut panel = stack()
-            .p(px(16.))
-            .gap(px(13.))
+            .p(px(14.))
+            .gap(px(10.))
             .flex_shrink_0()
-            .child(
-                line()
-                    .gap_2()
-                    .child(icon(I::CalendarClock, 18., c.accent))
-                    .child(pill(label, color))
-                    .child(spacer())
-                    .child(self.button(
-                        "copy-task",
-                        self.t("复制路径", "Copy path"),
-                        Some(I::Copy),
-                        Tone::Quiet,
-                        cx,
-                        |s, _, cx| s.copy_selected(cx),
-                    )),
-            )
-            .child(strong(t.name().to_owned(), 16., c.text))
-            .child(text(t.path.clone(), 12., c.muted));
+            .child(self.item_heading(t.state, t.name(), &t.path, false, cx));
         if let Some(e) = &t.config_error {
             panel = panel.child(text(e.clone(), 12., c.warn));
         }
         if t.config_error.is_none() {
-            panel = panel
-                .child(self.actions(false, Some(t.state), false, false, t.enabled, cx))
-                .child(
-                    line()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(self.button(
+            panel = panel.children(self.actions(task_commands(&[t]), cx)).child(
+                line()
+                    .gap(px(design::BUTTON_GAP))
+                    .child(
+                        self.button(
                             "edit",
                             self.t("编辑 XML", "Edit XML"),
                             Some(I::Pencil),
                             Tone::Neutral,
                             cx,
                             move |s, w, cx| s.editor(Some(index), w, cx),
-                        ))
-                        .child(self.button(
+                        )
+                        .flex_1()
+                        .px(px(6.)),
+                    )
+                    .child(
+                        self.button(
                             "export",
                             self.t("导出 XML", "Export XML"),
                             Some(I::Download),
                             Tone::Neutral,
                             cx,
                             move |s, _, cx| s.export_xml(index, cx),
-                        )),
-                );
+                        )
+                        .flex_1()
+                        .px(px(6.)),
+                    ),
+            );
         }
         panel = panel
             .child(self.divider())
@@ -481,16 +540,55 @@ impl Shell {
     pub(super) fn inspector(&self, cx: &Cx) -> Div {
         if !self.checked.is_empty() {
             let service = self.page == Page::Services;
+            let names: BTreeSet<_> = self.checked.iter().map(Target::name).collect();
+            let commands = if service {
+                let selected = self
+                    .data
+                    .services
+                    .iter()
+                    .filter(|s| names.contains(s.name.as_str()))
+                    .collect::<Vec<_>>();
+                service_commands(&selected)
+            } else {
+                let selected = self
+                    .data
+                    .tasks
+                    .iter()
+                    .filter(|t| names.contains(t.path.as_str()))
+                    .collect::<Vec<_>>();
+                task_commands(&selected)
+            };
             let mut panel = stack()
-                .p_4()
-                .gap_3()
+                .p(px(14.))
+                .gap(px(10.))
                 .flex_shrink_0()
-                .child(strong(
-                    format!("{}  {}", self.t("已选择", "Selected"), self.checked.len()),
-                    17.,
-                    self.c.text,
-                ))
-                .child(self.actions(service, None, true, true, None, cx));
+                .child(
+                    line()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(strong(
+                            format!("{}  {}", self.t("已选择", "Selected"), self.checked.len()),
+                            design::BODY,
+                            self.c.text,
+                        ))
+                        .child(spacer())
+                        .child(
+                            self.button(
+                                "clear-batch",
+                                self.t("清空选择", "Clear selection"),
+                                Some(I::Close),
+                                Tone::Quiet,
+                                cx,
+                                |s, w, cx| {
+                                    s.checked.clear();
+                                    s.focus.focus(w, cx);
+                                },
+                            )
+                            .px(px(5.)),
+                        ),
+                )
+                .child(self.divider())
+                .children(self.actions(commands, cx));
             if service {
                 panel = panel.child(self.startup_buttons(None, cx));
             }
@@ -502,14 +600,6 @@ impl Shell {
                     Tone::Neutral,
                     cx,
                     |s, _, cx| s.save_selected(cx),
-                ))
-                .child(self.button(
-                    "clear-batch",
-                    self.t("清空选择", "Clear selection"),
-                    None,
-                    Tone::Quiet,
-                    cx,
-                    |s, _, _| s.checked.clear(),
                 ))
                 .child(self.divider())
                 .children(
@@ -532,5 +622,76 @@ impl Shell {
             _ => {}
         }
         self.empty(self.t("选择一项查看详情", "Select an item for details"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_services_may_stop_but_cannot_start_or_restart() {
+        let mut service = Service {
+            state: State::Stopped,
+            startup: Some(Startup::Disabled),
+            can_stop: true,
+            ..Default::default()
+        };
+        assert!(service_commands(&[&service]).is_empty());
+        service.state = State::Running;
+        assert_eq!(service_commands(&[&service]), [Action::Stop]);
+        service.startup = None;
+        assert!(service_commands(&[&service]).is_empty());
+    }
+
+    #[test]
+    fn mixed_services_offer_each_applicable_command_once() {
+        let running = Service {
+            startup: Some(Startup::Manual),
+            state: State::Running,
+            can_pause: true,
+            ..Default::default()
+        };
+        let paused = Service {
+            state: State::Paused,
+            can_stop: true,
+            ..running.clone()
+        };
+        assert_eq!(service_commands(&[&running]), [Action::Pause]);
+        assert_eq!(
+            service_commands(&[&running, &paused]),
+            [Action::Restart, Action::Pause, Action::Resume, Action::Stop]
+        );
+    }
+
+    #[test]
+    fn only_ready_enabled_tasks_offer_run_and_running_tasks_cannot_be_deleted() {
+        let task = Task {
+            enabled: Some(true),
+            state: State::Running,
+            xml: Some("<Task/>".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            task_commands(&[&task]),
+            [Action::StopTask, Action::Enable(false)]
+        );
+        let ready = Task {
+            state: State::Ready,
+            ..task.clone()
+        };
+        assert_eq!(
+            task_commands(&[&ready]),
+            [Action::RunTask, Action::Enable(false), Action::DeleteTask]
+        );
+        let disabled = Task {
+            enabled: Some(false),
+            state: State::Disabled,
+            ..task
+        };
+        assert_eq!(
+            task_commands(&[&disabled]),
+            [Action::Enable(true), Action::DeleteTask]
+        );
     }
 }
