@@ -92,26 +92,36 @@ pub(super) struct Panel {
     pub(super) active: Section,
     hover: Option<Section>,
     sequence: usize,
-    direction: f32,
+    change: PaneChange,
     demo: bool,
     saved: Option<gpui::Task<()>>,
     refreshed: Option<gpui::Task<()>>,
     by_keyboard: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum PaneChange {
+    #[default]
+    Initial,
+    Keyboard,
+    Pointer(f32),
+}
+
 impl Panel {
-    pub(super) fn select(&mut self, target: Section, animate: bool) {
+    pub(super) fn select(&mut self, target: Section, within: bool, keyboard: bool) {
         self.hover = None;
         self.refreshed = None;
-        self.by_keyboard = false;
-        self.direction = if animate && target != self.active {
-            if target as usize > self.active as usize {
+        self.by_keyboard = keyboard;
+        self.change = if !within || target == self.active {
+            PaneChange::Initial
+        } else if keyboard {
+            PaneChange::Keyboard
+        } else {
+            PaneChange::Pointer(if target as usize > self.active as usize {
                 1.
             } else {
                 -1.
-            }
-        } else {
-            0.
+            })
         };
         self.active = target;
         self.sequence = self.sequence.wrapping_add(1);
@@ -129,7 +139,8 @@ impl Shell {
             self.focus.focus(w, cx);
             return;
         }
-        self.preferences.select(section, within);
+        self.preferences
+            .select(section, within, w.last_input_was_keyboard());
         self.focus.focus(w, cx);
         cx.notify();
     }
@@ -191,11 +202,10 @@ impl Shell {
         let active = self.preferences.active;
         let height = if self.short { 42. } else { 47. };
         let stride = height + 4.;
-        let position = gpui_kit::base::transition(
+        let position = motion::position(
             "settings-marker",
-            active as usize as f32,
-            gpui_kit::base::Transition::new(Duration::from_millis(design::SETTINGS_TIME))
-                .ease(motion::ease),
+            active as usize,
+            design::SETTINGS_TIME,
             w,
             cx,
         );
@@ -351,27 +361,29 @@ impl Shell {
             .gap(px(if self.short { 12. } else { 19. }))
             .child(head)
             .child(inner);
-        let direction = self.preferences.direction;
         let id = self.preferences.sequence;
-        let body = panel.relative().with_animation(
-            ("preference-pane", id),
-            Animation::new(Duration::from_millis(if direction == 0. {
-                1
-            } else {
-                design::SETTINGS_TIME
-            }))
-            .with_easing(motion::ease),
-            move |el, t| {
-                if direction == 0. {
-                    el
-                } else {
-                    #[cfg(feature = "frame-metrics")]
-                    super::metrics::settings(id, t);
-                    el.top(px((1. - t) * direction * 12.))
-                        .opacity(0.28 + 0.72 * t)
-                }
-            },
-        );
+        let body = match self.preferences.change {
+            PaneChange::Pointer(direction) => panel
+                .relative()
+                .with_animation(
+                    ("preference-pane", id),
+                    Animation::new(Duration::from_millis(design::SETTINGS_TIME))
+                        .with_easing(motion::ease),
+                    move |el, t| {
+                        #[cfg(feature = "frame-metrics")]
+                        super::metrics::settings(id, t, false);
+                        el.top(px((1. - t) * direction * design::SLIDE_DISTANCE))
+                            .opacity(0.76 + 0.24 * t)
+                    },
+                )
+                .into_any_element(),
+            PaneChange::Keyboard => {
+                #[cfg(feature = "frame-metrics")]
+                super::metrics::settings(id, 1., true);
+                panel.into_any_element()
+            }
+            PaneChange::Initial => panel.into_any_element(),
+        };
         let scroll = stack()
             .id(("preference-content", section as usize))
             .flex_1()
@@ -397,11 +409,21 @@ mod tests {
         assert_eq!(panel.active.offset(-1), Section::Appearance);
         assert_eq!(Section::Data.offset(1), Section::About);
         assert_eq!(Section::About.offset(1), Section::About);
-        panel.select(Section::Refresh, true);
-        assert_eq!(panel.direction, 1.);
-        panel.select(Section::Motion, true);
-        assert_eq!(panel.direction, -1.);
-        panel.select(Section::Data, false);
-        assert_eq!(panel.direction, 0.);
+        panel.select(Section::Refresh, true, false);
+        assert_eq!(panel.change, PaneChange::Pointer(1.));
+        panel.select(Section::Motion, true, false);
+        assert_eq!(panel.change, PaneChange::Pointer(-1.));
+        panel.select(Section::Data, false, false);
+        assert_eq!(panel.change, PaneChange::Initial);
+    }
+
+    #[test]
+    fn keyboard_changes_are_instant_even_after_focus_changes() {
+        let mut panel = Panel::default();
+        panel.select(Section::About, true, true);
+        panel.by_keyboard = false;
+        assert_eq!(panel.change, PaneChange::Keyboard);
+        panel.select(Section::Appearance, true, false);
+        assert_eq!(panel.change, PaneChange::Pointer(-1.));
     }
 }

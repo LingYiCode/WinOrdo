@@ -178,14 +178,7 @@ impl Shell {
         select: fn(&mut Shell, usize, &mut Window, &mut Cx),
     ) -> Div {
         let c = self.c;
-        let position = gpui_kit::base::transition(
-            id,
-            active as f32,
-            gpui_kit::base::Transition::new(Duration::from_millis(design::SELECTION_TIME))
-                .ease(motion::ease),
-            w,
-            cx,
-        );
+        let position = motion::position(id, active, design::SELECTION_TIME, w, cx);
         let mut track = line().w_full().h_full().relative().child(
             div()
                 .absolute()

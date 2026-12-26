@@ -21,6 +21,7 @@ struct Transitions {
 thread_local! {
     static PAGES:RefCell<Transitions>=RefCell::default();
     static SETTINGS:RefCell<Transitions>=RefCell::default();
+    static SETTINGS_KEYS:RefCell<Transitions>=RefCell::default();
     static GUIDE:RefCell<Transitions>=RefCell::default();
     static BRANCHES:RefCell<Transitions>=RefCell::default();
 }
@@ -83,12 +84,13 @@ pub(super) fn page(seq: usize, progress: f32) {
     });
 }
 
-pub(super) fn settings(seq: usize, progress: f32) {
+pub(super) fn settings(seq: usize, progress: f32, keyboard: bool) {
     thread_local! {
         static PREVIOUS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     }
     let first = PREVIOUS.with(|previous| previous.replace(Some(seq)) != Some(seq));
-    SETTINGS.with_borrow_mut(|v| v.sample(first, progress));
+    let channel = if keyboard { &SETTINGS_KEYS } else { &SETTINGS };
+    channel.with_borrow_mut(|v| v.sample(first, progress));
 }
 
 pub(super) fn guide(first: bool, progress: f32) {
@@ -109,6 +111,7 @@ pub(super) fn report(window: &Window, dir: &Path) {
     let milliseconds = |n: u64| (n as f64 / 1000.).round() / 1000.;
     let report = json!({
         "Settings":SETTINGS.with_borrow_mut(Transitions::summary),
+        "SettingsKeys":SETTINGS_KEYS.with_borrow_mut(Transitions::summary),
         "Guide":GUIDE.with_borrow_mut(Transitions::summary),
         "Branches":BRANCHES.with_borrow_mut(Transitions::summary),
         "PageChanges":PAGES.with_borrow(|v|v.current),

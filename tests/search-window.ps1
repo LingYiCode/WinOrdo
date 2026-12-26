@@ -517,6 +517,10 @@ public static class WinOrdoSearchTest {
                 Click(child,(int)(840*dpi),(int)(74*dpi));
                 if(measure) {
                     for(int i=0;i<rounds;i++) {
+                        // The 42px items in the compact rail have a 4px gap.
+                        // Profile the pointer path separately from instant keyboard changes.
+                        foreach(int index in new[]{1,2,3,4,5,4,3,2,1,0})
+                            Click(child,(int)(91*dpi),(int)((213+46*index)*dpi));
                         foreach(int k in new[]{40,40,40,40,40,38,38,38,38,38}) Key(child,k);
                     }
                 } else {
@@ -698,6 +702,13 @@ try {
         $summary = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
         if ($summary.DrawFrames -lt 2 -or $summary.InputFrames -lt 1) { throw 'Missing GPUI metrics.' }
         if ($MeasureInteractions -or $MeasureSettings) {
+            if ($MeasureSettings) {
+                $keys = $summary.SettingsKeys
+                if ($keys.Started -ne 10*$Rounds -or $keys.Completed -ne 10*$Rounds -or
+                        $keys.Frames -ne $keys.Completed -or $keys.IntermediateFrames -ne 0) {
+                    throw "Every settings shortcut should settle on its first frame."
+                }
+            }
             $expected = if ($MeasureSettings) { @{Settings = 10*$Rounds} } else { @{Guide = 2+4*$Rounds; Branches = 2*$Rounds} }
             foreach ($key in $expected.Keys) {
                 $result = $summary.$key
