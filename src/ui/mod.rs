@@ -806,6 +806,10 @@ impl Shell {
             if !e.is_held {
                 self.graph.toggle_focused();
             }
+        } else if self.page == Page::Calendar {
+            if !self.calendar_key(key, w, cx) {
+                return;
+            }
         } else if self.page == Page::Settings {
             if !self.settings_key(key, w, cx) {
                 return;

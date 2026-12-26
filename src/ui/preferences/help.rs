@@ -41,6 +41,18 @@ impl Shell {
                 ],
             ),
             (
+                self.t("执行日历", "Calendar"),
+                &[
+                    (self.t("前一天 / 后一天", "Previous / Next day"), "← / →"),
+                    (self.t("上一周 / 下一周", "Previous / Next week"), "↑ / ↓"),
+                    (
+                        self.t("上一期 / 下一期", "Previous / Next period"),
+                        "Page Up / Page Down",
+                    ),
+                    (self.t("回到今天", "Go to today"), "Home"),
+                ],
+            ),
+            (
                 self.t("列表与工具", "Lists and tools"),
                 &[
                     (
