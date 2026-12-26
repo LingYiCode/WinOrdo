@@ -14,6 +14,14 @@ use winordo::analysis::Issue;
 const STATE_WIDTH: f32 = 84.;
 const SEARCH_ICON_SIZE: f32 = 18.;
 
+fn service_view_labels(en: bool) -> [&'static str; 2] {
+    if en {
+        ["Service list", "Usage"]
+    } else {
+        ["服务列表", "资源表"]
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Sort {
     #[default]
@@ -1854,7 +1862,7 @@ impl Shell {
                 items.push(
                     self.segments(
                         "host-mode",
-                        [self.t("服务列表", "Services"), self.t("资源表", "Usage")],
+                        service_view_labels(self.en()),
                         usize::from(self.page == Page::Hosts),
                         cx,
                         |s, i, w, cx| {
@@ -1885,6 +1893,9 @@ mod tests {
         for en in [false, true] {
             let narrow = design::layout(880., 590., en);
             let normal = design::layout(1120., 750., en);
+            let [list, usage] = service_view_labels(en);
+            assert_ne!(list, Page::Services.label(en));
+            assert_ne!(usage, Page::Hosts.label(en));
             for page in [Page::Services, Page::Tasks, Page::Timeline] {
                 assert!(!filter.in_header(page, narrow.compact, narrow.wide));
                 assert!(filter.in_header(page, normal.compact, normal.wide));
