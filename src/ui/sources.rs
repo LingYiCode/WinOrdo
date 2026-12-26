@@ -7,7 +7,7 @@ mod services;
 
 use super::*;
 use gpui::{ExternalPaths, Stateful, uniform_list};
-use gpui_kit::component::{scroll::Scrollbar, tooltip::Tooltip};
+use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar, tooltip::Tooltip};
 use winordo::launch::{self, Hit, Match, Results, Source};
 
 const RUNNING_SERVICES: usize = 4;
@@ -39,6 +39,10 @@ pub(super) struct Lookup {
 }
 
 impl Shell {
+    pub(super) fn has_source_results(&self) -> bool {
+        self.lookup.result.is_some()
+    }
+
     pub(super) fn find_sources(&mut self, reset: bool) {
         let (product, company) = self
             .lookup
@@ -101,7 +105,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        if key.modifiers.control || key.modifiers.alt {
+        if key.modifiers.control
+            || key.modifiers.alt
+            || (!self.search.focus_handle(cx).is_focused(w) && !self.focus.is_focused(w))
+        {
             return false;
         }
         if key.key == "enter"
@@ -140,20 +147,93 @@ impl Shell {
     fn source_welcome(&self, cx: &Cx) -> Div {
         let c = self.c;
         let shortcut = launch::lookup_input(&self.query).is_some_and(launch::is_shortcut);
-        let title = if self.query.is_empty() {
-            self.t("把应用图标拖到这里", "Drop an app icon here")
+        let title = if self.lookup.reading {
+            self.t("正在读取应用信息…", "Reading app information…")
+        } else if self.query.is_empty() {
+            self.t(
+                "拖入应用图标，查看关联服务",
+                "Drop an app icon to find its services",
+            )
         } else if shortcut {
-            self.t("按 Enter 查看应用服务", "Press Enter to find services")
+            self.t(
+                "查找快捷方式指向的应用",
+                "Find the app behind this shortcut",
+            )
+        } else {
+            self.t("请补全文件名和扩展名", "Include the file extension")
+        };
+        let hint = if shortcut {
+            self.t(
+                "确认后读取本机快捷方式的目标路径，不会启动应用。",
+                "Read the target of this local shortcut without launching the app.",
+            )
+        } else if self.query.is_empty() {
+            self.t(
+                "支持桌面快捷方式和程序文件。无需启动应用，也能查到已停止或已禁用的服务。",
+                "Drop a shortcut or an .exe. Stopped and disabled services are included.",
+            )
         } else {
             self.t(
-                "拖入图标，或补全程序文件名",
-                "Drop an app or finish typing a file name",
+                "在顶部搜索框输入程序名或粘贴完整路径，例如 notepad.exe。",
+                "Enter a name such as notepad.exe or paste the full path in the search bar.",
             )
         };
-        let hint = self.t(
-            "支持桌面快捷方式和程序文件。无需启动应用，也能查到已停止或已禁用的服务。",
-            "Drop a shortcut or an .exe. Stopped and disabled services are included.",
-        );
+        let browse = self
+            .button(
+                "source-browse",
+                self.t("选择应用", "Choose app"),
+                Some(I::FolderOpen),
+                if shortcut {
+                    Tone::Neutral
+                } else {
+                    Tone::Primary
+                },
+                cx,
+                |s, w, cx| s.choose_program(w, cx),
+            )
+            .aria_keyshortcuts("Ctrl+O")
+            .focusable()
+            .tab_stop(true)
+            .tooltip(|w, cx| Tooltip::new("Ctrl+O").build(w, cx));
+        let actions = if shortcut {
+            line().gap_2().child(browse).child(
+                self.button(
+                    "read-shortcut",
+                    self.t("查找目标", "Check target"),
+                    Some(I::Search),
+                    Tone::Primary,
+                    cx,
+                    |s, w, cx| {
+                        let raw = s.search.read(cx).value().to_string();
+                        s.lookup_program(&raw, w, cx);
+                    },
+                )
+                .aria_keyshortcuts("Enter")
+                .focusable()
+                .tab_stop(true)
+                .tooltip(|w, cx| Tooltip::new("Enter").build(w, cx)),
+            )
+        } else {
+            line().gap_2().child(browse).child(
+                self.button(
+                    "source-by-name",
+                    self.t("输入名称或路径", "Type name or path"),
+                    Some(I::Search),
+                    Tone::Neutral,
+                    cx,
+                    |s, w, cx| {
+                        s.search.update(cx, |input, cx| {
+                            input.focus(w, cx);
+                            input.select_all(w, cx);
+                        });
+                    },
+                )
+                .child(Kbd::label("Ctrl+F"))
+                .aria_keyshortcuts("Ctrl+F")
+                .focusable()
+                .tab_stop(true),
+            )
+        };
         self.panel()
             .flex_1()
             .items_center()
@@ -162,30 +242,15 @@ impl Shell {
             .p_5()
             .child(
                 line()
-                    .size(px(66.))
-                    .rounded(px(19.))
+                    .size(px(56.))
+                    .rounded(px(design::RADIUS_PANEL + 4.))
                     .bg(c.tint)
                     .justify_center()
-                    .child(icon(I::FolderInput, 34., c.accent)),
+                    .child(icon(I::FolderInput, 29., c.accent)),
             )
-            .child(strong(title, 21., c.text))
-            .child(text(hint, 13., c.muted))
-            .child(line().gap_3().mt_2().child(self.button(
-                "source-browse",
-                self.t("选择应用", "Choose app"),
-                Some(I::FolderOpen),
-                Tone::Primary,
-                cx,
-                |s, w, cx| s.choose_program(w, cx),
-            )))
-            .child(text(
-                self.t(
-                    "也可以按 Ctrl+O 选择文件",
-                    "Or press Ctrl+O to select a file",
-                ),
-                12.,
-                c.subtle,
-            ))
+            .child(strong(title, 19., c.text))
+            .child(text(hint, 13., c.muted).max_w(px(550.)).text_center())
+            .when(!self.lookup.reading, |el| el.child(actions.mt_2()))
     }
 
     fn source_row(&self, row: usize, id: usize, hit: &Hit, cx: &Cx) -> Stateful<Div> {
@@ -281,13 +346,27 @@ impl Shell {
         };
         line()
             .id(("launch-hit", row))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(tip.clone())
+            .aria_selected(active)
+            .relative()
             .w_full()
             .gap_3()
             .px_4()
             .h(px(self.inventory_row_height() + 6.))
             .border_b_1()
             .border_color(c.line)
-            .when(active, |v| v.bg(c.tint))
+            .when(active, |v| {
+                v.bg(c.tint).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(3.))
+                        .h(px(32.))
+                        .rounded_full()
+                        .bg(c.accent),
+                )
+            })
             .when(!active, |el| el.hover(move |s| s.bg(c.hover)))
             .cursor_pointer()
             .child(
@@ -298,9 +377,7 @@ impl Shell {
                     .child(
                         line()
                             .justify_center()
-                            .rounded(px(8.))
-                            .size(px(28.))
-                            .bg(tint.alpha(0.1))
+                            .size(px(18.))
                             .child(icon(glyph, 16., tint)),
                     )
                     .child(text(kind, 13., c.text)),
@@ -380,6 +457,12 @@ impl Shell {
         if matches!(self.filter.state, 0 | RUNNING_SERVICES) {
             return self.app_services(r, cx);
         }
+        // A lone hit has its own detail pane. Keep it directly below the
+        // row instead of stretching a mostly empty table across the screen.
+        let row_height = self.inventory_row_height() + 6.;
+        if self.lookup.visible.len() == 1 {
+            pane = pane.flex_none().h(px(34. + row_height + 2.));
+        }
         let col = |zh, en| strong(self.t(zh, en), 12., c.muted);
         pane = pane.child(
             line()
@@ -388,7 +471,7 @@ impl Shell {
                 .h(px(34.))
                 .gap_3()
                 .flex_shrink_0()
-                .bg(c.bg.alpha(0.6))
+                .bg(c.nav)
                 .border_b_1()
                 .border_color(c.line)
                 .child(col("来源", "Source").w(px(106.)))
@@ -414,6 +497,9 @@ impl Shell {
         .size_full();
         pane.child(
             div()
+                .id("source-results")
+                .role(gpui::Role::ListBox)
+                .aria_label(self.t("应用引用", "App references"))
                 .flex_1()
                 .relative()
                 .min_h_0()
@@ -456,55 +542,76 @@ impl Shell {
                 break;
             }
             let selected = self.filter.state == i || (services && i == 0);
-            controls = controls.child(self.button(
-                ("source-kind", i),
-                format!("{name}  {}", counts[i]),
-                None,
-                if selected {
-                    Tone::Selected
-                } else {
-                    Tone::Quiet
-                },
-                cx,
-                move |s, _, _| s.source_section(i),
-            ));
+            controls = controls.child(
+                self.button(
+                    ("source-kind", i),
+                    format!("{name}  {}", counts[i]),
+                    None,
+                    if selected {
+                        Tone::Selected
+                    } else {
+                        Tone::Quiet
+                    },
+                    cx,
+                    move |s, w, cx| {
+                        s.source_section(i);
+                        s.focus.focus(w, cx);
+                    },
+                )
+                .role(gpui::Role::Tab)
+                .aria_selected(selected)
+                .focusable()
+                .tab_stop(true),
+            );
         }
         controls = controls.child(spacer());
         if services && (counts[0] > 1 || self.filter.state == RUNNING_SERVICES) {
             let active = self.filter.state == RUNNING_SERVICES;
             let running = r.hits.iter().filter(|h| r.app_section(h)==0 && matches!(h.source, Source::Service(i) if self.data.services[i].state == State::Running)).count();
-            controls = controls.child(self.button(
-                "running-ref",
-                format!("{}  {running}", self.t("仅看运行中", "Running only")),
-                Some(if active { I::Check } else { I::Activity }),
-                if active {
-                    Tone::Selected
-                } else {
-                    Tone::Neutral
-                },
-                cx,
-                move |s, _, _| s.source_section(if active { 0 } else { RUNNING_SERVICES }),
-            ));
+            controls = controls.child(
+                self.button(
+                    "running-ref",
+                    format!("{}  {running}", self.t("仅看运行中", "Running only")),
+                    Some(if active { I::Check } else { I::Activity }),
+                    if active {
+                        Tone::Selected
+                    } else {
+                        Tone::Neutral
+                    },
+                    cx,
+                    move |s, w, cx| {
+                        s.source_section(if active { 0 } else { RUNNING_SERVICES });
+                        s.focus.focus(w, cx);
+                    },
+                )
+                .focusable()
+                .tab_stop(true),
+            );
         } else if matches!(self.filter.state, 2 | 3) && r.full_path {
-            controls = controls.child(self.button(
-                "exact-path",
-                self.t("仅路径相同", "Same path only"),
-                Some(if self.filter.exact {
-                    I::Check
-                } else {
-                    I::ListFilter
-                }),
-                if self.filter.exact {
-                    Tone::Selected
-                } else {
-                    Tone::Neutral
-                },
-                cx,
-                |s, _, _| {
-                    s.filter.exact = !s.filter.exact;
-                    s.limit_sources(true);
-                },
-            ));
+            controls = controls.child(
+                self.button(
+                    "exact-path",
+                    self.t("仅路径相同", "Same path only"),
+                    Some(if self.filter.exact {
+                        I::Check
+                    } else {
+                        I::ListFilter
+                    }),
+                    if self.filter.exact {
+                        Tone::Selected
+                    } else {
+                        Tone::Neutral
+                    },
+                    cx,
+                    |s, w, cx| {
+                        s.filter.exact = !s.filter.exact;
+                        s.limit_sources(true);
+                        s.focus.focus(w, cx);
+                    },
+                )
+                .focusable()
+                .tab_stop(true),
+            );
         }
         let mut body = stack()
             .flex_1()

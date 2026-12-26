@@ -1737,7 +1737,7 @@ impl Shell {
             }
             Page::Calendar => return self.calendar_tools(cx),
             Page::Sources => {
-                if !self.query.is_empty() {
+                if self.has_source_results() {
                     items.push(
                         self.button(
                             "select-program",
