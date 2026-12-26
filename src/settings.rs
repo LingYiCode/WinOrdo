@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -61,22 +62,74 @@ pub struct Appearance {
     pub large_rows: bool,
 }
 
-pub(crate) fn read_settings<T: serde::de::DeserializeOwned + Default>(
-    dir: &Path,
-    name: &str,
-) -> Result<T> {
+pub(crate) fn read_settings<T: DeserializeOwned + Default>(dir: &Path, name: &str) -> Result<T> {
     match fs::read_to_string(dir.join(name)) {
         Ok(text) => toml::from_str(&text).with_context(|| name.to_owned()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e.into()),
     }
 }
 
-pub(crate) fn write_settings(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+fn backup_invalid(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let mut create = fs::OpenOptions::new();
+    create.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        create.mode(0o600);
+    }
+    let mut path = dir.join(format!("{name}.invalid.bak"));
+    let mut number = 0;
+    let mut file = loop {
+        match create.open(&path) {
+            Ok(file) => break file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && path.is_file() => {
+                number += 1;
+                path.set_file_name(format!("{name}.invalid.{number}.bak"));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub(crate) fn write_settings<T: Serialize + DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+    value: &T,
+) -> Result<()> {
+    write_validated_settings(dir, name, value, |_| Ok(()))
+}
+
+fn write_validated_settings<T: Serialize + DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+    value: &T,
+    validate: fn(&T) -> Result<()>,
+) -> Result<()> {
+    validate(value)?;
+    let contents = toml::to_string_pretty(value)?;
     fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    // Check the file at save time. A newer version may have added unsupported fields.
+    match fs::read(&path) {
+        Ok(bytes) => {
+            if !toml::from_slice::<T>(&bytes).is_ok_and(|old| validate(&old).is_ok()) {
+                backup_invalid(dir, name, &bytes)
+                    .with_context(|| format!("Cannot back up invalid {name}"))?;
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => {}
+        Err(e) => return Err(e).with_context(|| format!("Cannot read {name} before saving")),
+    }
     let temp = dir.join(format!(".{name}-{}.tmp", std::process::id()));
-    fs::write(&temp, toml::to_string_pretty(value)?)?;
-    if let Err(error) = fs::rename(&temp, dir.join(name)) {
+    fs::write(&temp, contents)?;
+    if let Err(error) = fs::rename(&temp, path) {
         let _ = fs::remove_file(temp);
         return Err(error.into());
     }
@@ -132,8 +185,7 @@ impl Preferences {
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
-        self.validate()?;
-        write_settings(dir, "config.toml", self)
+        write_validated_settings(dir, "config.toml", self, Self::validate)
     }
 }
 

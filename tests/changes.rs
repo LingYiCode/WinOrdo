@@ -9,9 +9,10 @@ use std::{
 use winordo::{
     changes::{Action, Backend, Bundle, ChangeBatch, Config, Permit, Plan, Snapshot},
     model::*,
-    settings::{Language, Preferences, REFRESH_INTERVALS, Theme},
+    settings::{Appearance, Interface, Language, Preferences, REFRESH_INTERVALS, Theme},
     store::Store,
     task_xml::{self, Template},
+    updates::Updates,
 };
 
 fn service() -> Inventory {
@@ -407,8 +408,65 @@ fn portable_preferences_round_trip_and_reject_invalid_refresh_intervals() {
     }
     Preferences::default().save(&dir.0).unwrap();
     assert_eq!(Preferences::load(&dir.0).unwrap(), Preferences::default());
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     fs::write(dir.0.join("config.toml"), "refresh_seconds = 1").unwrap();
     assert!(Preferences::load(&dir.0).is_err());
+}
+
+#[test]
+fn saving_replacement_settings_preserves_each_rejected_file_byte_for_byte() {
+    let dir = Temporary::new();
+    let originals: [(&str, &[u8]); 4] = [
+        ("config.toml", b"# manual edit\r\nrefresh_seconds = 1\r\n"),
+        ("interface.toml", b"future_setting = true"),
+        ("appearance.toml", b"accent = '\xff'"),
+        ("updates.toml", b"automatic = false\n["),
+    ];
+    for (name, bytes) in originals {
+        fs::write(dir.0.join(name), bytes).unwrap();
+    }
+    Preferences::default().save(&dir.0).unwrap();
+    Interface::default().save(&dir.0).unwrap();
+    Appearance::default().save(&dir.0).unwrap();
+    Updates::default().save(&dir.0).unwrap();
+    let newer = b"theme = 'light'\nfuture_setting = 42";
+    fs::write(dir.0.join("config.toml"), newer).unwrap();
+    let prefs = Preferences {
+        theme: Theme::Dark,
+        ..Default::default()
+    };
+    prefs.save(&dir.0).unwrap();
+    assert_eq!(Preferences::load(&dir.0).unwrap(), prefs);
+    assert_eq!(
+        fs::read(dir.0.join("config.toml.invalid.1.bak")).unwrap(),
+        newer
+    );
+    for (name, bytes) in originals {
+        let backup = dir.0.join(format!("{name}.invalid.bak"));
+        assert_eq!(fs::read(&backup).unwrap(), bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(backup.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+}
+
+#[test]
+fn a_failed_read_or_backup_prevents_settings_replacement() {
+    let dir = Temporary::new();
+    let path = dir.0.join("config.toml");
+    let prefs = Preferences::default();
+    fs::create_dir(&path).unwrap();
+    assert!(prefs.save(&dir.0).is_err());
+    assert!(path.is_dir());
+    fs::remove_dir(&path).unwrap();
+
+    let original = b"\xff\xfe";
+    fs::write(&path, original).unwrap();
+    fs::create_dir(dir.0.join("config.toml.invalid.bak")).unwrap();
+    assert!(prefs.save(&dir.0).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
 }
 
 #[test]
