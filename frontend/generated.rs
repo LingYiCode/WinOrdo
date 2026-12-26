@@ -5,8 +5,8 @@ pub const FONT_MONO: &str = "Consolas";
 pub const BODY: f32 = 14.0;
 pub const CAPTION: f32 = 12.0;
 pub const ANNOTATION: f32 = 11.0;
-pub const HEADING: f32 = 23.0;
-pub const STAT: f32 = 31.0;
+pub const HEADING: f32 = 22.0;
+pub const STAT: f32 = 30.0;
 pub const LEADING: f32 = 7.0;
 pub const ROW_HEIGHT: f32 = 56.0;
 pub const ROW_DENSE: f32 = 46.0;
@@ -16,17 +16,17 @@ pub const SINGLE_ROW_FONT_SIZE: f32 = 13.0;
 pub const QUICK_ROW_HEIGHT: f32 = 45.0;
 pub const QUICK_LEADING: f32 = 6.0;
 pub const READING_STEP: f32 = 2.0;
-pub const RADIUS_PANEL: f32 = 12.0;
-pub const RADIUS_CONTROL: f32 = 7.0;
+pub const RADIUS_PANEL: f32 = 10.0;
+pub const RADIUS_CONTROL: f32 = 6.0;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const CONTROL_FONT_SIZE: f32 = 13.0;
 pub const BUTTON_ICON_SIZE: f32 = 15.0;
-pub const BUTTON_PADDING_X: f32 = 11.0;
+pub const BUTTON_PADDING_X: f32 = 10.0;
 pub const BUTTON_GAP: f32 = 6.0;
 pub const ICON_BUTTON_WIDTH: f32 = 33.0;
-pub const PILL_HEIGHT: f32 = 23.0;
+pub const PILL_HEIGHT: f32 = 22.0;
 pub const PILL_GAP: f32 = 5.0;
-pub const PILL_PADDING_X: f32 = 8.0;
+pub const PILL_PADDING_X: f32 = 7.0;
 pub const PILL_DOT_SIZE: f32 = 6.0;
 pub const TITLE_BAR_HEIGHT: f32 = 50.0;
 pub const SEARCH_HEIGHT: f32 = 34.0;
@@ -36,16 +36,16 @@ pub const NAV_COMPACT_GAP: f32 = 2.0;
 pub const NAV_LABEL_GAP: f32 = 7.0;
 pub const NAV_ICON_SIZE: f32 = 18.0;
 pub const NAV_ICON_PADDING_X: f32 = 8.0;
-pub const NAV_INDICATOR_WIDTH: f32 = 26.0;
+pub const NAV_INDICATOR_WIDTH: f32 = 32.0;
 pub const NAV_INDICATOR_HEIGHT: f32 = 3.0;
-pub const PAGE_GAP: f32 = 13.0;
+pub const PAGE_GAP: f32 = 12.0;
 pub const PAGE_SHORT_GAP: f32 = 9.0;
 pub const PAGE_PADDING_X: f32 = 24.0;
 pub const PAGE_COMPACT_PADDING_X: f32 = 16.0;
-pub const PAGE_PADDING_TOP: f32 = 15.0;
+pub const PAGE_PADDING_TOP: f32 = 16.0;
 pub const PAGE_SHORT_PADDING_TOP: f32 = 10.0;
 pub const PAGE_PADDING_BOTTOM: f32 = 12.0;
-pub const SLIDE_DISTANCE: f32 = 16.0;
+pub const SLIDE_DISTANCE: f32 = 8.0;
 pub const NAV_ICONS_BELOW: f32 = 780.0;
 pub const NAV_ICONS_BELOW_EN: f32 = 865.0;
 pub const COMPACT_BELOW: f32 = 1000.0;
@@ -54,70 +54,71 @@ pub const WIDE_FROM: f32 = 1150.0;
 pub const SHORT_BELOW: f32 = 700.0;
 pub const CONTROL_MIN_HEIGHT: f32 = 22.0;
 pub const FOOTER_HEIGHT: f32 = 33.0;
-pub const HOVER_TIME: u64 = 120;
-pub const REVEAL_TIME: u64 = 155;
-pub const SETTINGS_TIME: u64 = 180;
-pub const SELECTION_TIME: u64 = 190;
-pub const PAGE_TIME: u64 = 210;
-pub const BRANCH_TIME: u64 = 240;
-pub const GUIDE_TIME: u64 = 300;
-pub const NAV_TRAVEL_MIN_TIME: u64 = 160;
-pub const NAV_TRAVEL_MAX_TIME: u64 = 240;
+pub const BADGE_STRENGTH: f32 = 0.06;
+pub const HOVER_TIME: u64 = 100;
+pub const REVEAL_TIME: u64 = 130;
+pub const SETTINGS_TIME: u64 = 150;
+pub const SELECTION_TIME: u64 = 155;
+pub const PAGE_TIME: u64 = 165;
+pub const BRANCH_TIME: u64 = 215;
+pub const GUIDE_TIME: u64 = 260;
+pub const NAV_TRAVEL_MIN_TIME: u64 = 135;
+pub const NAV_TRAVEL_MAX_TIME: u64 = 205;
 const EASE_OUT: [u16; 65] = [
-    0, 3192, 6431, 9704, 12992, 16273, 19519, 22701, 25788, 28752,
-    31568, 34220, 36698, 38998, 41122, 43078, 44875, 46525, 48038, 49426,
-    50701, 51872, 52950, 53942, 54858, 55703, 56484, 57207, 57876, 58496,
-    59072, 59606, 60102, 60562, 60991, 61388, 61758, 62102, 62421, 62718,
-    62993, 63248, 63484, 63703, 63905, 64092, 64264, 64421, 64566, 64698,
-    64818, 64928, 65026, 65114, 65193, 65262, 65323, 65375, 65419, 65456,
-    65485, 65507, 65523, 65532, 65535,
+    0, 3900, 7801, 11678, 15499, 19228, 22831, 26271, 29522, 32563,
+    35382, 37977, 40353, 42520, 44492, 46285, 47914, 49395, 50743, 51971,
+    53092, 54116, 55054, 55913, 56701, 57426, 58094, 58709, 59276, 59799,
+    60283, 60731, 61145, 61528, 61883, 62212, 62516, 62798, 63059, 63300,
+    63523, 63730, 63920, 64096, 64258, 64407, 64543, 64669, 64783, 64887,
+    64981, 65067, 65143, 65212, 65273, 65326, 65373, 65413, 65447, 65475,
+    65497, 65514, 65526, 65533, 65535,
 ];
 
 pub fn palette(dark: bool, choice: Accent) -> Colors {
     let ink = |light, night| gpui::Hsla::from(gpui::rgb(if dark { night } else { light }));
     let (accent, primary, primary_hover, tint, highlight) = match choice {
         Accent::Azure => (
-            ink(0x2159cc, 0x91baff),
-            ink(0x2159cc, 0x2159cc),
-            ink(0x1d4db1, 0x1d4db1),
-            ink(0xebf0fa, 0x2c394f),
-            ink(0xdbe4f7, 0x374662),
+            ink(0x2854cd, 0x98b5ff),
+            ink(0x2854cd, 0x2854cd),
+            ink(0x2349b2, 0x2349b2),
+            ink(0xeef1fb, 0x2d3445),
+            ink(0xdfe5f8, 0x384159),
         ),
         Accent::Iris => (
             ink(0x6442bd, 0xc2acff),
             ink(0x6442bd, 0x6442bd),
             ink(0x5739a4, 0x5739a4),
-            ink(0xf1eef9, 0x33374f),
-            ink(0xe6e1f4, 0x424362),
+            ink(0xf3f0fa, 0x333245),
+            ink(0xe8e3f5, 0x423f59),
         ),
         Accent::Lagoon => (
             ink(0x006d78, 0x66dae1),
             ink(0x006d78, 0x006d78),
             ink(0x005f68, 0x005f68),
-            ink(0xe8f2f3, 0x253e4b),
-            ink(0xd6e8e9, 0x2c4e5a),
+            ink(0xebf3f4, 0x253940),
+            ink(0xd9e9eb, 0x2c4a51),
         ),
         Accent::Berry => (
             ink(0xa3316b, 0xffa4cf),
             ink(0xa3316b, 0xa3316b),
             ink(0x8e2b5d, 0x8e2b5d),
-            ink(0xf7ecf2, 0x3c3648),
-            ink(0xf0dee7, 0x514156),
+            ink(0xf8eff3, 0x3c313e),
+            ink(0xf1e0e9, 0x513d4d),
         ),
     };
     Colors {
-        bg: ink(0xf2f5fa, 0x10151f),
-        surface: ink(0xffffff, 0x1a2230),
-        nav: ink(0xf6f8fc, 0x1f2939),
-        text: ink(0x15233a, 0xedf3ff),
-        muted: ink(0x485b74, 0xbecbdf),
-        subtle: ink(0x586b83, 0xa2b1c7),
-        line: ink(0xdce3ee, 0x303d51),
-        hover: ink(0xebf0f8, 0x263348),
-        good: ink(0x046c50, 0x5adbb4),
-        warn: ink(0x925008, 0xffca7c),
-        bad: ink(0xb32447, 0xff92a4),
-        violet: ink(0x6943b6, 0xc5abff),
+        bg: ink(0xf5f6f9, 0x111318),
+        surface: ink(0xffffff, 0x1a1d24),
+        nav: ink(0xf9fafc, 0x20242d),
+        text: ink(0x19202c, 0xedf0f6),
+        muted: ink(0x495569, 0xc0c7d4),
+        subtle: ink(0x5a6679, 0xa4afc1),
+        line: ink(0xdee3eb, 0x323743),
+        hover: ink(0xebeff5, 0x282e3a),
+        good: ink(0x09694f, 0x5adbb4),
+        warn: ink(0x8a4b05, 0xffca7c),
+        bad: ink(0xac2241, 0xff92a4),
+        violet: ink(0x6540ae, 0xc5abff),
         accent,
         primary,
         primary_hover,

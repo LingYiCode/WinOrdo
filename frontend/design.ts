@@ -145,7 +145,9 @@ function requireContrast(ink: number, paper: number, name: string) {
 }
 
 // The command ink and selected surface follow the chosen accent. Status colors stay stable.
-function appearance(base: Palette, light: Palette, mixRatio: { tint: number; highlight: number; shade: number }) {
+function appearance(base: Palette, light: Palette, mixRatio: {
+  tint: number; highlight: number; shade: number; badge: number;
+}) {
   for (const key of ["text", "muted", "subtle", "good", "bad", "warn", "violet"] as const) {
     for (const paper of [base.surface, base.bg, base.nav, base.hover]) {
       requireContrast(base[key], paper, key);
@@ -168,7 +170,14 @@ function appearance(base: Palette, light: Palette, mixRatio: { tint: number; hig
     // A hovered selected button uses accent ink on the search highlight color.
     requireContrast(accent, states.highlight, key + " on --highlight-strength");
     requireContrast(base.text, states.highlight, key);
-    requireContrast(base.muted, states.tint, key);
+    // A badge is transparent. Its second layer of color must not wash out
+    // the status text on a selected row or while the pointer crosses it.
+    for (const role of ["muted", "subtle", "good", "bad", "warn", "violet", key] as const) {
+      for (const paper of [base.surface, base.hover, states.tint]) {
+        requireContrast(base[role], mix(paper, base[role], mixRatio.badge),
+          role + " badge on " + key + " with --badge-strength");
+      }
+    }
     return states;
   });
   return { palette: collect(colors, key => base[key]), choices };
@@ -196,17 +205,18 @@ export function compile(css: string) {
   const rules = parse(css);
   const root = rules.get(":root")!;
   const shade = percentage(root, "primary-hover-shade");
+  const badge = percentage(root, "badge-strength");
   const palette = (mode: string) => {
     const block = rules.get('[data-theme="' + mode + '"]')!;
     const tint = percentage(block, "tint-strength");
     const highlight = percentage(block, "highlight-strength");
     if (tint >= highlight) throw new Error("Expected --tint-strength < --highlight-strength in " + mode);
     const base = collect([...colors, ...accents], key => parseInt(read(block, key, /^#[\da-f]{6}$/i).slice(1), 16));
-    return { base, mixRatio: { tint, highlight, shade } };
+    return { base, mixRatio: { tint, highlight, shade, badge } };
   };
   const light = palette("light"), dark = palette("dark");
   const families = collect(fonts, key => read(root, key, /^"[\w .-]+"$/));
-  const sizes = dimensions(root);
+  const sizes = { ...dimensions(root), "badge-strength": badge };
   const times = collect(timings, key => parseInt(read(root, key, /^[1-9]\d{0,2}ms$/), 10));
   if (times["nav-travel-min-time"] > times["nav-travel-max-time"])
     throw new Error("Expected --nav-travel-min-time <= --nav-travel-max-time");

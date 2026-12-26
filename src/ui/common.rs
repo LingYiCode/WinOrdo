@@ -83,8 +83,8 @@ pub fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
         .gap(px(design::PILL_GAP))
         .px(px(design::PILL_PADDING_X))
         .h(px(design::PILL_HEIGHT))
-        .rounded_full()
-        .bg(color.alpha(0.095))
+        .rounded(px(design::RADIUS_CONTROL))
+        .bg(color.alpha(design::BADGE_STRENGTH))
         .child(
             div()
                 .size(px(design::PILL_DOT_SIZE))

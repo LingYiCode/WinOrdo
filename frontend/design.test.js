@@ -36,6 +36,20 @@ test("all accent choices retain readable selected text in both themes", () => {
   }
 });
 
+test("status labels stay legible on tinted rows in all color schemes", () => {
+  const { sizes, themes } = compile(css);
+  for (const { palette, choices } of themes) {
+    for (const { tint } of Object.values(choices)) {
+      for (const key of ["muted", "subtle", "good", "bad", "warn", "violet"]) {
+        assert.ok(contrast(palette[key], tint) >= 4.5);
+      }
+    }
+  }
+  assert.ok(sizes["badge-strength"] > 0);
+  assert.throws(() => compile(withValues({ "badge-strength": "45%" })), /contrast.*badge/);
+  assert.throws(() => compile(withValues({ "badge-strength": "5px" })), /Invalid --badge-strength/);
+});
+
 test("button and footer measurements fit both the icon and the label", () => {
   const controls = {
     ...textMetrics,
