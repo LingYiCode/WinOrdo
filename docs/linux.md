@@ -4,6 +4,18 @@
 
 Linux 版管理 systemd 的服务和定时器。可以在系统和当前用户之间切换，搜索单元名称或描述，查看失败状态、配置文件位置、依赖关系和定时器触发时间。Windows 的任务计划程序、应用拖放、进程采样和配置快照只在 Windows 版提供。
 
+## 开发版界面预览
+
+以下截图来自 `main` 开发版，使用模拟的 systemd 单元。截图中的界面改进尚未包含在已发布的 v0.2.5 安装包和便携包中。
+
+在右上角选择**当前用户**，再选中 `demo.timer`。右侧会显示下次触发时间和它将启动的 `alpha.service`。
+
+![中文深色界面中当前用户的定时器详情](../assets/systemd.png)
+
+**系统范围**的操作会影响所有用户。图中已将焦点移到“Start service”。确认目标为 `alpha.service` 后再按 `Enter` 启动，或按 `Esc` 取消。
+
+![英文浅色界面中系统服务的启动确认框](../assets/systemd-confirm.png)
+
 ## 选择下载文件
 
 适用于使用 systemd 和 glibc 的 x86-64 Linux。发行程序在 Ubuntu 24.04 上构建。桌面需要 X11 或 Wayland、可用的 Vulkan 驱动和字体。中文环境建议安装 `fonts-noto-cjk`。使用其他发行版时，先核对压缩包内 `README.txt` 标明的最低 glibc 版本和动态库依赖。也可以在本机从源码构建。
