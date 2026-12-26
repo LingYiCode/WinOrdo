@@ -66,6 +66,31 @@ fn kind_icon(kind: Kind) -> I {
     }
 }
 
+fn clipped_unit_name<'a>(
+    name: &'a str,
+    width: gpui::Pixels,
+    wrapper: &mut gpui::LineWrapper,
+) -> Option<&'a str> {
+    let hidden = wrapper.truncation_range(name, width, "…", gpui::TruncateFrom::Middle)?;
+    // Middle truncation reserves just a third of the line for the suffix.
+    // When the type would crowd out the instance, the icon still identifies it.
+    if let Some((stem, "service" | "timer")) = name.rsplit_once('.')
+        && hidden.end > stem.rfind(['-', '@', '_', '.']).map_or(0, |i| i + 1)
+    {
+        return Some(stem);
+    }
+    Some(name)
+}
+
+fn unit_tooltip(hint: String) -> Tooltip {
+    Tooltip::element(move |w, _| {
+        div()
+            .max_w((w.viewport_size().width - px(48.)).clamp(px(80.), px(380.)))
+            .whitespace_normal()
+            .child(hint.clone())
+    })
+}
+
 // Only hide values already shown in the header or summary. A different Id
 // can be a resolved alias, and systemd may have changed since the last scan.
 pub(super) fn repeated_field(unit: &Unit, key: &str, value: &str) -> bool {
@@ -434,7 +459,13 @@ impl Desktop {
         }
     }
 
-    fn row(&self, position: usize, short: bool, cx: &Cx) -> Stateful<Div> {
+    fn row(
+        &self,
+        position: usize,
+        short: bool,
+        compact: Option<&mut (gpui::Pixels, gpui::LineWrapperHandle)>,
+        cx: &Cx,
+    ) -> Stateful<Div> {
         let id = self.results.rows[position];
         let unit = &self.units[id];
         let c = self.colors;
@@ -462,6 +493,23 @@ impl Desktop {
         } else {
             unit.description.clone()
         };
+        let state = line()
+            .gap(px(6.))
+            .flex_shrink_0()
+            .child(dot(state))
+            .child(text(self.state_label(unit), design::CAPTION, state));
+        let description = c
+            .matched_text(secondary, &self.filter.query, design::CAPTION, c.muted)
+            .truncate();
+        let narrow = compact.is_some();
+        let clipped =
+            compact.and_then(|(width, wrapper)| clipped_unit_name(&unit.name, *width, wrapper));
+        let name = clipped.unwrap_or(&unit.name);
+        let title = truncate_identifier(
+            c.matched_text(name.to_owned(), &self.filter.query, design::BODY, color)
+                .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
+        );
+        let labels = stack().flex_1().child(title);
         line()
             .id(("unit", id))
             .relative()
@@ -489,32 +537,24 @@ impl Desktop {
             .when(!active, |s| s.hover(move |s| s.bg(c.hover)))
             .active(|s| s.bg(c.highlight))
             .child(icon(kind_icon(unit.kind), 17., glyph))
-            .child(
-                stack()
-                    .flex_1()
-                    .child(truncate_identifier(
-                        c.matched_text(unit.name.clone(), &self.filter.query, design::BODY, color)
-                            .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
-                    ))
-                    .child(
-                        c.matched_text(secondary, &self.filter.query, design::CAPTION, c.muted)
-                            .truncate(),
-                    ),
-            )
-            .child(
-                line()
-                    .gap(px(6.))
-                    .flex_shrink_0()
-                    .child(dot(state))
-                    .child(text(self.state_label(unit), design::CAPTION, state)),
-            )
+            .map(|row| {
+                if narrow {
+                    row.child(labels.child(line().gap_2().child(description.flex_1()).child(state)))
+                        .when(clipped.is_some(), |row| {
+                            let hint = unit.name.clone();
+                            row.tooltip(move |w, cx| unit_tooltip(hint.clone()).build(w, cx))
+                        })
+                } else {
+                    row.child(labels.child(description)).child(state)
+                }
+            })
             .on_click(cx.listener(move |s, _, w, cx| {
                 s.focus.focus(w, cx);
                 s.select(Some(id), cx);
             }))
     }
 
-    fn listing(&self, short: bool, cx: &Cx) -> Div {
+    fn listing(&self, short: bool, compact_width: Option<gpui::Pixels>, cx: &Cx) -> Div {
         let c = self.colors;
         let table = self.frame().flex_1().child(
             line()
@@ -580,8 +620,15 @@ impl Desktop {
                     uniform_list(
                         "units",
                         self.results.rows.len(),
-                        cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|i| s.row(i, short, cx)).collect::<Vec<_>>()
+                        cx.processor(move |s, range: std::ops::Range<usize>, w, cx| {
+                            let mut compact = compact_width.map(|width| {
+                                let mut font = w.text_style().font();
+                                font.weight = gpui::FontWeight::SEMIBOLD;
+                                (width, w.text_system().line_wrapper(font, px(design::BODY)))
+                            });
+                            range
+                                .map(|i| s.row(i, short, compact.as_mut(), cx))
+                                .collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(&self.scroll)
@@ -917,7 +964,7 @@ impl Desktop {
                                     .truncate(),
                                 )
                             })
-                            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                            .tooltip(move |w, cx| unit_tooltip(hint.clone()).build(w, cx)),
                     )
                     .child(self.commands(unit, cx)),
             );
@@ -1076,6 +1123,13 @@ impl Render for Desktop {
         );
         let spacing = design::page_spacing(layout.compact, layout.short);
         let inspector_width = (f32::from(viewport.width) * 0.36).clamp(354., 465.);
+        // Below the usual minimum width the state shares the description line.
+        // Deduct panel borders, icon, both gaps and row padding from the title.
+        let compact_width = (viewport.width < px(820.)).then(|| {
+            viewport.width
+                - px(2. * spacing.side + inspector_width + 2. + 17.)
+                - window.rem_size() * 3.
+        });
         let status = if self.busy {
             self.t("正在执行操作，请稍候…", "Applying change…")
                 .to_string()
@@ -1125,7 +1179,7 @@ impl Render for Desktop {
                             .flex_1()
                             .min_h_0()
                             .gap_3()
-                            .child(self.listing(layout.short, cx))
+                            .child(self.listing(layout.short, compact_width, cx))
                             .child(self.inspector(inspector_width, cx)),
                     ),
             )
@@ -1183,9 +1237,25 @@ mod tests {
             ..Default::default()
         };
         let prefix = format!("worker@{}-", "wé".repeat(72));
-        for (size, width) in [(design::BODY, 284.), (16., 300.)] {
+        for (size, width, narrow) in [
+            (design::BODY, 190., true),
+            (design::BODY, 302., true),
+            (design::BODY, 284., false),
+            (16., 300., false),
+        ] {
             let mut wrapper = text.line_wrapper(style.font(), px(size));
+            assert_eq!(
+                clipped_unit_name("demo.timer", px(width), &mut wrapper),
+                None
+            );
             let mut display = |name: String| {
+                let name = if narrow {
+                    clipped_unit_name(&name, px(width), &mut wrapper)
+                        .unwrap_or(&name)
+                        .to_owned()
+                } else {
+                    name
+                };
                 let runs = [style.to_run(name.len())];
                 wrapper
                     .truncate_line(
@@ -1198,10 +1268,17 @@ mod tests {
                     .0
             };
             assert_eq!(display("demo.timer".into()).as_ref(), "demo.timer");
-            for suffix in ["24.service", "25.service", "25.timer"] {
+            for suffix in ["24.service", "25.service", "25.timer", "ab.timer"] {
                 let shown = display(format!("{prefix}{suffix}"));
+                let expected = if width < 200. {
+                    suffix.split_once('.').unwrap().0
+                } else {
+                    suffix
+                };
                 assert!(
-                    shown.starts_with("worker@") && shown.contains('…') && shown.ends_with(suffix),
+                    shown.starts_with("worker@")
+                        && shown.contains('…')
+                        && shown.ends_with(expected),
                     "{shown}"
                 );
             }
