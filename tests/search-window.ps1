@@ -520,12 +520,30 @@ public static class WinOrdoSearchTest {
                 // Probe the path label to its left, ignoring near-white variations.
                 Func<bool> pathLabel = () => Region(child,144,129,43,13,true)==0;
                 if (pathLabel()) throw new Exception("Expected a clear task toolbar.");
-                click(816,120);
+                // Tab to New task. Both edges must change while the solid fill
+                // stays unchanged. Never send Enter to an unverified control.
+                Func<long> topEdge = () => Region(child,802,104,26,5);
+                Func<long> bottomEdge = () => Region(child,802,136,26,5);
+                Func<long> fill = () => Region(child,802,110,26,3);
+                long top = topEdge(), bottom = bottomEdge(), blue = fill();
+                for (int i=0; i<16; i++) Key(child,9);
+                long focusedTop = topEdge(), focusedBottom = bottomEdge();
+                if (focusedTop==top || focusedBottom==bottom || fill()!=blue || heading()!=tasks || pathLabel())
+                    throw new Exception("Tab did not focus New task.");
+                Key(child,13);
                 if (heading()==tasks || !pathLabel())
                     throw new Exception("The new task editor did not open.");
                 Key(child,27);
                 if (heading()!=tasks || pathLabel())
                     throw new Exception("Esc did not cancel the new task editor.");
+                if (topEdge()!=focusedTop || bottomEdge()!=focusedBottom || fill()!=blue)
+                    throw new Exception("Esc lost the New task button focus.");
+                Key(child,13);
+                if (heading()==tasks || !pathLabel())
+                    throw new Exception("Enter did not reopen the new task editor.");
+                click(166,498); // Cancel at the lower left of the initial form.
+                if (heading()!=tasks || pathLabel())
+                    throw new Exception("Cancel did not close the new task editor.");
             } finally {
                 if (!child.HasExited) {
                     child.CloseMainWindow();
@@ -806,7 +824,7 @@ try {
         throw 'Navigation unexpectedly created a history database.'
     }
     if ($CheckShortcuts) {
-        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true }
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {

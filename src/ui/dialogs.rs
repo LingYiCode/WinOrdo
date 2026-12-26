@@ -1,6 +1,6 @@
 use super::*;
 use anyhow::{bail, ensure};
-use gpui::PathPromptOptions;
+use gpui::{PathPromptOptions, WeakFocusHandle};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use std::sync::{
     Arc,
@@ -69,6 +69,7 @@ fn review_command<'a>(actions: impl Iterator<Item = (&'a Action, bool)>) -> (&'s
 }
 
 pub(super) struct Editor {
+    return_focus: Option<WeakFocusHandle>,
     name: Entity<InputState>,
     program: Entity<InputState>,
     args: Entity<InputState>,
@@ -85,6 +86,7 @@ impl Editor {
         name: String,
         xml: Option<String>,
         existing: Option<Snapshot>,
+        return_focus: Option<WeakFocusHandle>,
         w: &mut Window,
         cx: &mut Cx,
     ) -> Self {
@@ -109,6 +111,7 @@ impl Editor {
                 .default_value(xml.unwrap_or_default())
         });
         Self {
+            return_focus,
             name,
             program,
             args,
@@ -158,7 +161,8 @@ impl Shell {
         let saved = source.and_then(|t| Snapshot::task(t).ok());
         let name = source.map(|t| t.path.clone()).unwrap_or_default();
         let xml = source.and_then(|t| t.xml.clone());
-        let editor = Editor::new(name, xml, saved, w, cx);
+        let return_focus = w.focused(cx).map(|h| h.downgrade());
+        let editor = Editor::new(name, xml, saved, return_focus, w, cx);
         if index.is_none() {
             editor.name.update(cx, |input, cx| input.focus(w, cx));
         }
@@ -362,14 +366,24 @@ impl Shell {
         if self.busy {
             return;
         }
-        if let Some(Dialog::Review {
-            editor: Some(editor),
-            ..
-        }) = self.dialog.take()
-        {
-            self.dialog = Some(Dialog::Edit(editor));
-        } else {
-            self.focus.focus(w, cx);
+        match self.dialog.take() {
+            Some(Dialog::Review {
+                editor: Some(editor),
+                ..
+            }) => self.dialog = Some(Dialog::Edit(editor)),
+            Some(Dialog::Edit(editor)) => {
+                let opener = editor
+                    .return_focus
+                    .as_ref()
+                    .and_then(WeakFocusHandle::upgrade)
+                    .filter(|h| {
+                        h.is_rendered(w)
+                            && self.focus.contains(h, w)
+                            && !self.dialog_focus.contains(h, w)
+                    });
+                opener.as_ref().unwrap_or(&self.focus).focus(w, cx);
+            }
+            _ => self.focus.focus(w, cx),
         }
     }
 
@@ -1026,6 +1040,8 @@ impl Shell {
     }
 
     pub(super) fn import(&mut self, snapshots: bool, w: &mut Window, cx: &mut Cx) {
+        // Capture before the file picker and the temporary working dialog take focus.
+        let return_focus = w.focused(cx).map(|h| h.downgrade());
         self.open_file(w, cx, move |s, path, w, cx| {
             let stem = path
                 .file_stem()
@@ -1065,6 +1081,7 @@ impl Shell {
                                 format!("\\{stem}"),
                                 Some(xml),
                                 None,
+                                return_focus,
                                 w,
                                 cx,
                             ))),
