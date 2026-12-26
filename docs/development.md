@@ -134,7 +134,9 @@ cargo build --release --locked --features frame-metrics --target-dir target\metr
 .\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -CheckCompact
 ```
 
-测试固定使用 805 × 396 逻辑像素的客户区、中文、浅色和减少动效，关闭自动更新检查。脚本检查按 `End` 后“关于”分类的高亮是否可见，在“本版更新”中按 `Page Down` 翻页、`Home` 回到首段，再用 `Tab` 依次检查六个项目链接和 `F1` 引导中的主题及动效焦点。测试只比较窗口内局部像素，不打开外链。
+测试固定使用 805 × 396 逻辑像素的客户区、中文、浅色和减少动效，关闭自动更新检查。`OverviewVisible` 检查用 `Tab` 越过概览图表后，“查看历史”的焦点框是否滚入视口。“峰值”按钮可能不显示，因此脚本会在相邻几次按键后检查焦点框的蓝色上边框和内侧留白。
+
+脚本还会检查按 `End` 后“关于”分类的高亮是否可见，在“本版更新”中按 `Page Down` 翻页、`Home` 回到首段，再用 `Tab` 依次检查六个项目链接和 `F1` 引导中的主题及动效焦点。测试只比较窗口内局部像素，不打开外链。
 
 以下命令复用诊断版测量 GPUI 绘制和转场。测试程序只有在脚本设置 `WINORDO_FRAME_METRICS=1` 时才在临时目录生成统计文件。后台测试窗口在此模式下解除 GPUI 对非活动窗口的 30 Hz 限制，保留系统低电量及温度限制。
 
