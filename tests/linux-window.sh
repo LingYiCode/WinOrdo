@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "Window test failed at line $LINENO: $BASH_COMMAND" >&2; cat "$WINORDO_TEST_LOG" >&2' ERR
 
-unset WAYLAND_DISPLAY WAYLAND_SOCKET
+unset WAYLAND_DISPLAY WAYLAND_SOCKET WINORDO_TEST_ALPHA
 export LC_ALL=C LANG=C XDG_SESSION_TYPE=x11 XDG_CONFIG_HOME="$work/config"
 export XDG_RUNTIME_DIR="$work/runtime" WINORDO_TEST_LOG="$work/systemctl.log"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
@@ -159,4 +159,56 @@ xdotool key --delay 100 Tab Tab space
 wait_for_call '--user show beta.service' 2
 close_window
 [[ $(grep -Ev '^--(system|user) (list-|show )' "$WINORDO_TEST_LOG") == '--system start alpha.service' ]]
-echo 'Verified CLI, both languages, scope, filters, search, pinned actions, keyboard access and safe confirmation.'
+
+# Only this window gets the 255-byte instance name. It sorts before beta.
+: > "$WINORDO_TEST_LOG"
+long_unit="00-worker@$(printf 'W%.0s' {1..235})24.service"
+WINORDO_TEST_ALPHA="$long_unit" open_window --user --services
+xdotool windowsize "$wid" 752 380 mousemove --window "$wid" 5 5
+wait_for_call "--user show $long_unit" 1
+python3 - "$wid" <<'PY'
+import ctypes as c
+import subprocess, sys, time
+
+wid = int(sys.argv[1])
+x11 = c.CDLL("libX11.so.6")
+x11.XOpenDisplay.restype = x11.XGetImage.restype = c.c_void_p
+display = c.c_void_p(x11.XOpenDisplay(None))
+assert display
+
+def body(*keys):
+    assert int(subprocess.check_output(["xdotool", "getwindowfocus"])) == wid
+    if keys:
+        subprocess.run(["xdotool", "key", "--delay", "100", *keys], check=True)
+    time.sleep(0.4)
+    # Sample the interior of this window only, excluding the footer and scrollbar.
+    image = c.c_void_p(x11.XGetImage(display, c.c_ulong(wid), 156, 80, 440, 220, c.c_ulong(-1), 2))
+    assert image
+    try:
+        return [x11.XGetPixel(image, x, y) for y in range(0, 220, 4) for x in range(0, 440, 4)]
+    finally:
+        x11.XDestroyImage(image)
+
+def changed(a, b):
+    return sum(x != y for x, y in zip(a, b)) > len(a) // 20
+
+preview = ("ctrl+f", "Tab", "Tab", "Return")  # Enable
+initial = body()
+top = body(*preview)
+assert changed(initial, top), "Confirmation did not open"
+bottom = body("Page_Down")
+assert changed(top, bottom), "Long confirmation did not scroll"
+assert not changed(top, body("Page_Up")), "Page Up did not restore the scope"
+assert not changed(bottom, body("End")), "End did not reveal the permissions"
+assert not changed(initial, body("Return")), "Enter did not cancel after scrolling"
+assert not changed(top, body(*preview)), "Reopened confirmation kept a stale offset"
+assert not changed(initial, body("Escape")), "Escape did not close the confirmation"
+x11.XCloseDisplay(display)
+PY
+close_window
+[[ $(grep -Fxc -- "--user show $long_unit" "$WINORDO_TEST_LOG") == 1 ]]
+if grep -Ev '^--user (list-|show )' "$WINORDO_TEST_LOG"; then
+    echo 'Unexpected operation in the short window.' >&2
+    exit 1
+fi
+echo 'Verified CLI, both languages, scope, filters, search, pinned actions, keyboard access and safe scrollable confirmation.'

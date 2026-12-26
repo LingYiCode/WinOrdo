@@ -5,19 +5,20 @@ set -eu
 [[ $1 == --user || $1 == --system ]]
 [[ $2 == --no-pager && $3 == --no-ask-password && $4 == --full ]]
 printf '%s %s %s\n' "$1" "$5" "${!#}" >> "$WINORDO_TEST_LOG"
+alpha=${WINORDO_TEST_ALPHA:-alpha.service}
 case $5 in
     list-units)
-        echo 'alpha.service loaded inactive dead First service'
+        echo "$alpha loaded inactive dead First service"
         echo 'beta.service loaded failed failed Second service'
         echo 'demo.timer loaded active waiting Daily timer'
         ;;
     list-unit-files)
-        echo 'alpha.service disabled disabled'
+        echo "$alpha disabled disabled"
         echo 'beta.service enabled enabled'
         echo 'demo.timer enabled enabled'
         ;;
     list-timers)
-        echo 'Sun 2026-12-27 10:00:00 UTC 5h left - - demo.timer alpha.service'
+        echo "Sun 2026-12-27 10:00:00 UTC 5h left - - demo.timer $alpha"
         ;;
     show)
         echo "Id=${!#}"
