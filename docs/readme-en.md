@@ -105,13 +105,15 @@ Rust and GPUI render the interface. [CSS](../frontend/theme.css) defines colors,
 
 WinOrdo is written in Rust and licensed under [GNU AGPL-3.0-only](../LICENSE). Third-party components retain their own licenses.
 
+Current Windows source builds embed the new navigation icons from [`assets/navigation/`](../assets/navigation/). The v0.2.5 Windows release uses the original [Fluent UI System Icons](../assets/LICENSE-FLUENT). The repository and release packages retain their MIT license.
+
 | Purpose | Components | License |
 | --- | --- | --- |
 | Native UI | GPUI, GPUI Kit | Apache-2.0 |
 | Windows APIs and version checks | windows-rs, semver | MIT or Apache-2.0 |
 | Background tasks and storage | Tokio, rusqlite | MIT |
 | Fuzzy search | nucleo-matcher | MPL-2.0 |
-| Icons | [Fluent UI System Icons](../assets/LICENSE-FLUENT), [Lucide and Feather](../assets/LICENSE-LUCIDE) | MIT, ISC |
+| Component and action icons | [Lucide and Feather](../assets/LICENSE-LUCIDE) | ISC, MIT |
 
 [Implementation and licenses](development.md#工程与许可) · Both packages include license texts and source links in `notices`.
 

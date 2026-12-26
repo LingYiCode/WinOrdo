@@ -128,13 +128,15 @@ cargo build --release --locked
 
 WinOrdo 使用 Rust 开发，项目代码采用 [GNU AGPL-3.0-only](LICENSE)。第三方组件保留各自的开源许可。
 
+Windows 源码版内嵌 [`assets/navigation/`](assets/navigation/) 中的新版导航图标。已发布的 Windows v0.2.5 沿用早期界面的 [Fluent UI System Icons](assets/LICENSE-FLUENT)，仓库和发行包均保留其 MIT 许可。
+
 | 用途 | 组件 | 许可 |
 | --- | --- | --- |
 | 原生界面 | GPUI、GPUI Kit | Apache-2.0 |
 | Windows 接口与版本检查 | windows-rs、semver | MIT 或 Apache-2.0 |
 | 异步任务与本地存储 | Tokio、rusqlite | MIT |
 | 模糊搜索 | nucleo-matcher | MPL-2.0 |
-| 界面图标 | [Fluent UI System Icons](assets/LICENSE-FLUENT)、[Lucide 与 Feather](assets/LICENSE-LUCIDE) | MIT、ISC |
+| 组件和操作图标 | [Lucide 与 Feather](assets/LICENSE-LUCIDE) | ISC、MIT |
 
 [工程与许可](docs/development.md#工程与许可) · 发行包的 `notices` 目录包含第三方许可文本和依赖源码链接。
 

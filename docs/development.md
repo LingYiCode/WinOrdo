@@ -99,6 +99,8 @@ v0.2.5 保留原有 Windows 资产和 Git 标签。Linux 补充包使用独立�
 
 标题栏与引导使用内嵌的 [PNG](../assets/winordo.png)，资源管理器和任务栏使用多尺寸 [ICO](../assets/winordo.ico)。两份资源都已随源码提供。[图标生成脚本](../scripts/prepare-icon.ps1)接受边长至少 256 像素的正方形 PNG。
 
+Windows 源码版的[原生导航模块](../src/ui/navigation.rs)在编译时内嵌 [`assets/navigation/`](../assets/navigation/) 下的 10 组新版 SVG，每组包含常规和填充两种图标。已发布的 Windows v0.2.5 沿用早期的 Fluent 图标，仓库和发行包继续保留其许可。
+
 ## 测量
 
 以下命令在本机测量搜索、窗口和空闲指标。窗口测试需要可交互的 Windows 桌面。脚本将指定的程序复制到独立临时目录，启动不抢焦点的窗口，只向所启动的进程发送测试消息。退出后清除临时目录。请勿操作、最小化或关闭测试窗口。
@@ -162,7 +164,7 @@ WinOrdo 项目代码使用 [GNU Affero General Public License v3.0](../LICENSE)�
 | anyhow、image | 错误处理和应用图标像素处理 | MIT 或 Apache-2.0 |
 | embed-resource | 构建时嵌入 Windows 图标与版本信息 | MIT |
 | [TypeScript](../frontend/package.json) | 构建时的样式类型检查 | Apache-2.0 |
-| [Fluent UI System Icons](../assets/LICENSE-FLUENT) | 顶部导航图标 | MIT |
+| [Fluent UI System Icons](../assets/LICENSE-FLUENT) | 早期 Windows 界面的导航图标 | MIT |
 | [Lucide 与 Feather](../assets/LICENSE-LUCIDE) | 组件和操作图标 | ISC、MIT |
 | [Inno Setup 简体中文语言文件](../scripts/installer/LICENSE-ChineseSimplified) | 安装向导本地化 | MIT |
 
