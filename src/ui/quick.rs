@@ -87,6 +87,23 @@ impl Entry {
         }
     }
 
+    // Search and exact-match ranking keep the whole path. Only the result
+    // row drops the repeated task name from its second line.
+    fn row_labels(&self, en: bool) -> (&str, &str) {
+        let (title, alias) = self.labels(en);
+        if let Self::Task(path) = self {
+            let folder = &path[..path.len() - title.len()];
+            let folder = match folder {
+                "" | "\\" if en => r"\  (Root folder)",
+                "" | "\\" => r"\（根目录）",
+                _ => folder,
+            };
+            (title, folder)
+        } else {
+            (title, alias)
+        }
+    }
+
     fn truncate_label(&self, label: Div, alias: bool) -> Div {
         let identifier = match self {
             Self::Task(_) => true,
@@ -130,6 +147,36 @@ struct Hit {
     problem: Option<Symptom>,
     title: Vec<Range<usize>>,
     alias: Vec<Range<usize>>,
+}
+
+impl Hit {
+    fn matched(index: usize, entry: &Entry, en: bool, search: &mut QuickSearch) -> Self {
+        let (title, alias) = entry.labels(en);
+        let mut hit = Self {
+            index,
+            problem: None,
+            title: search.highlights(title),
+            alias: search.highlights(alias),
+        };
+        if let Entry::Task(path) = entry {
+            // The name is a UTF-8 suffix of the search path. A query spanning
+            // both lines can match the full path without matching the name alone.
+            let split = path.len() - title.len();
+            if hit.title.is_empty() {
+                hit.title.extend(
+                    hit.alias
+                        .iter()
+                        .filter(|r| r.end > split)
+                        .map(|r| r.start.saturating_sub(split)..r.end - split),
+                );
+            }
+            hit.alias.retain_mut(|r| {
+                r.end = r.end.min(split);
+                r.start < r.end
+            });
+        }
+        hit
+    }
 }
 
 pub(super) struct Palette {
@@ -325,15 +372,7 @@ impl Palette {
         );
         self.hits = ranked
             .into_iter()
-            .map(|index| {
-                let (title, alias) = self.catalog.0[index].labels(self.en);
-                Hit {
-                    index,
-                    problem: None,
-                    title: self.search.highlights(title),
-                    alias: self.search.highlights(alias),
-                }
-            })
+            .map(|index| Hit::matched(index, &self.catalog.0[index], self.en, &mut self.search))
             .collect();
         if winordo::launch::lookup_input(&query).is_some() {
             if let Some(index) = self
@@ -482,9 +521,12 @@ impl Palette {
             Entry::Service { .. } => (Page::Services, true),
             Entry::Task(_) => (Page::Tasks, true),
         };
-        let (title, alias) = entry.labels(self.en);
+        let (title, alias) = entry.row_labels(self.en);
         let alias = hit.problem.map_or(alias, |p| suggestion(p, self.en).1);
-        let marked = |value: &str, ranges: &[Range<usize>], font: f32, color| {
+        let alias = ((detail || hit.problem.is_some() || !hit.alias.is_empty()) && title != alias)
+            .then(|| gpui::SharedString::from(alias.to_owned()));
+        let title = gpui::SharedString::from(title.to_owned());
+        let marked = |value: gpui::SharedString, ranges: &[Range<usize>], font: f32, color| {
             let highlight = gpui::HighlightStyle {
                 color: Some(c.accent),
                 font_weight: Some(gpui::FontWeight::BOLD),
@@ -495,14 +537,22 @@ impl Palette {
                 .line_height(px(font + design::QUICK_LEADING))
                 .text_color(color)
                 .child(
-                    gpui::StyledText::new(value.to_owned())
+                    gpui::StyledText::new(value)
                         .with_highlights(ranges.iter().cloned().map(|r| (r, highlight))),
                 )
         };
         line()
             .id(("jump", ix))
             .role(gpui::Role::ListBoxOption)
-            .aria_label(title.to_owned())
+            .aria_label(title.clone())
+            .when(
+                matches!(entry, Entry::Task(_) | Entry::Service { .. }),
+                |el| {
+                    el.when_some(alias.clone(), |el, description| {
+                        el.aria_description(description)
+                    })
+                },
+            )
             .aria_selected(active)
             .h(px(design::QUICK_ROW_HEIGHT))
             .w_full()
@@ -528,16 +578,12 @@ impl Palette {
                         entry
                             .truncate_label(marked(title, &hit.title, design::BODY, c.text), false),
                     )
-                    .when(
-                        (detail || hit.problem.is_some() || !hit.alias.is_empty())
-                            && title != alias,
-                        |s| {
-                            s.child(entry.truncate_label(
-                                marked(alias, &hit.alias, design::ANNOTATION, c.muted),
-                                true,
-                            ))
-                        },
-                    ),
+                    .when_some(alias, |s, alias| {
+                        s.child(entry.truncate_label(
+                            marked(alias, &hit.alias, design::ANNOTATION, c.muted),
+                            true,
+                        ))
+                    }),
             )
             .when(detail, |s| {
                 s.child(text(page.label(self.en), design::CAPTION, c.muted))
@@ -707,6 +753,52 @@ impl Render for Palette {
 mod tests {
     use super::*;
     use preferences::Section;
+
+    #[test]
+    fn matching_task_names_show_distinct_folders_and_rank_by_full_path() {
+        let entries = [
+            Entry::Task(r"\甲组\Sync 同步".into()),
+            Entry::Task(r"\乙组\Sync 同步".into()),
+        ];
+        assert_eq!(entries[0].row_labels(false), ("Sync 同步", "\\甲组\\"));
+        assert_eq!(entries[1].row_labels(true), ("Sync 同步", "\\乙组\\"));
+        assert!(!entries[0].same_destination(&entries[1]));
+        let mut search = QuickSearch::default();
+        let path = r"\乙组\Sync 同步";
+        assert_eq!(entries[1].labels(true).1, path);
+        assert_eq!(
+            search.rank(entries.iter().map(|e| e.labels(true)), path, 2),
+            [1]
+        );
+    }
+
+    #[test]
+    fn a_match_across_the_folder_separator_highlights_both_utf8_labels() {
+        let entry = Entry::Task(r"\工具\Beta组\同步Sync".into());
+        let mut search = QuickSearch::default();
+        assert_eq!(search.rank([entry.labels(false)], r"Beta组\同步", 1), [0]);
+        let hit = Hit::matched(0, &entry, false, &mut search);
+        let (title, folder) = entry.row_labels(false);
+        let marked = |text: &str, ranges: Vec<Range<usize>>| {
+            ranges.into_iter().map(|r| &text[r]).collect::<String>()
+        };
+        assert_eq!(marked(title, hit.title), "同步");
+        assert_eq!(marked(folder, hit.alias), "Beta组\\");
+    }
+
+    #[test]
+    fn root_task_labels_are_localized_without_changing_the_search_path() {
+        let entry = Entry::Task(r"\清理".into());
+        assert_eq!(entry.labels(false), ("清理", r"\清理"));
+        assert!(entry.row_labels(false).1.contains("根目录"));
+        assert!(entry.row_labels(true).1.contains("Root folder"));
+        let mut search = QuickSearch::default();
+        assert_eq!(search.rank([entry.labels(false)], r"\清理", 1), [0]);
+        let hit = Hit::matched(0, &entry, false, &mut search);
+        let (title, folder) = entry.row_labels(false);
+        assert_eq!(&title[hit.title[0].clone()], "清理");
+        assert_eq!(&folder[hit.alias[0].clone()], "\\");
+    }
 
     #[test]
     fn only_task_and_service_identifiers_keep_both_ends_in_quick_jump() {
