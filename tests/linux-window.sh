@@ -95,9 +95,18 @@ if grep -Ev '^--system (list-|show )' "$WINORDO_TEST_LOG"; then
     echo 'Keyboard cancellation triggered an operation.' >&2
     exit 1
 fi
-xdotool key ctrl+f
-xdotool type --delay 30 beta
+# "d" matches Second service and Daily timer. Trailing whitespace must keep the timer.
+xdotool key --delay 100 ctrl+f d
 wait_for_call '--system show beta.service' 1
+xdotool key Down
+wait_for_call '--system show demo.timer' 1
+before_space=$(wc -l < "$WINORDO_TEST_LOG")
+xdotool key space
+sleep 0.4
+[[ $(wc -l < "$WINORDO_TEST_LOG") == "$before_space" ]]
+# "d serv" matches Second service. "dserv" would match nothing if Space was swallowed.
+xdotool type --delay 30 serv
+wait_for_call '--system show beta.service' 2
 xdotool key Escape
 wait_for_call '--system show alpha.service' 2
 # Enter defaults to cancellation. Explicitly move to the action before confirming.
@@ -124,10 +133,10 @@ wait_for_call '--system show alpha.service' 4
 
 # Timers → failed timers (empty) → all failures. Scope keeps these filters.
 click_at 204 121
-wait_for_call '--system show demo.timer' 1
+wait_for_call '--system show demo.timer' 2
 click_at 312 121
 click_at 42 121
-wait_for_call '--system show beta.service' 2
+wait_for_call '--system show beta.service' 3
 click_at 615 78
 wait_for_call '--user show beta.service' 1
 close_window

@@ -239,8 +239,11 @@ impl Desktop {
         search.update(cx, |input, cx| input.set_value(options.query, window, cx));
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.filter.query = input.read(cx).value().trim().to_lowercase();
-                this.filter_rows(cx);
+                let query = input.read(cx).value().trim().to_lowercase();
+                if query != this.filter.query {
+                    this.filter.query = query;
+                    this.filter_rows(cx);
+                }
             }
         })
         .detach();
