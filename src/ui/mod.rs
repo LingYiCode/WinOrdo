@@ -31,6 +31,7 @@ use gpui::{
 };
 use gpui_kit::{
     assets::IconName as I,
+    base::FocusTrapElement,
     component::{
         self, Theme as KitTheme, ThemeMode, TitleBar,
         input::{Input, InputEvent, InputState},
@@ -284,6 +285,7 @@ struct Shell {
     motion: motion::Motion,
     c: Colors,
     focus: FocusHandle,
+    dialog_focus: FocusHandle,
     search: Entity<InputState>,
     visible: bool,
     loading: bool,
@@ -415,6 +417,7 @@ impl Shell {
             motion: motion::Motion::default(),
             c: design::palette(false, appearance.accent),
             focus,
+            dialog_focus: cx.focus_handle(),
             search,
             visible: true,
             loading: false,
@@ -913,6 +916,8 @@ impl Render for Shell {
             window.last_input_was_keyboard() || self.page == Page::Search,
         );
         self.advance_guide(window, cx);
+        let modal = self.dialog.is_some() || self.guide.is_some() || self.quick.is_some();
+        self.sync_dialog_focus(modal, window, cx);
         self.sync_refresh_timer(cx);
         self.schedule_release_check(cx);
         let preview = self.guide.is_some() && !self.ui.guide_completed;
@@ -983,13 +988,21 @@ impl Render for Shell {
             .when(self.guide.is_none() && self.quick.is_none(), |v| {
                 v.children(self.notification(cx))
             })
-            .when(self.dialog.is_some(), |v| v.child(self.overlay(cx)))
-            .when_some(self.guide.as_ref(), |v, tour| {
-                v.child(self.guide_overlay(tour, cx))
-                    .children(self.notification(cx))
+            .when(modal, |v| {
+                v.child(
+                    stack()
+                        .absolute()
+                        .inset_0()
+                        .when(self.dialog.is_some(), |el| el.child(self.overlay(cx)))
+                        .when_some(self.guide.as_ref(), |el, tour| {
+                            el.child(self.guide_overlay(tour, cx))
+                        })
+                        .children(self.quick.clone())
+                        .focus_trap("modal", &self.dialog_focus),
+                )
             })
-            .when_some(self.quick.clone(), |v, q| {
-                v.child(q).children(self.notification(cx))
+            .when(self.guide.is_some() || self.quick.is_some(), |v| {
+                v.children(self.notification(cx))
             })
             .when(self.can_lookup(), |el| el.child(self.app_drop_zone(cx)))
     }

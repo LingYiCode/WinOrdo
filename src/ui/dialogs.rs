@@ -35,6 +35,39 @@ pub(super) enum Dialog {
     },
 }
 
+// Keep the action in the confirmation explicit, including when restoring
+// a snapshot involves deleting a task or disabling a service.
+fn review_action(action: &Action, restoring: bool) -> (&'static str, bool) {
+    let disruptive = matches!(
+        action,
+        Action::DeleteTask
+            | Action::Startup(Startup::Disabled)
+            | Action::Enable(false)
+            | Action::Stop
+            | Action::StopTask
+            | Action::Pause
+            | Action::Restart
+    );
+    let verb = match action {
+        Action::Startup(Startup::Disabled) => "disable_service",
+        _ if restoring && !disruptive => "restore",
+        _ => action.label(),
+    };
+    (verb, disruptive)
+}
+
+fn review_command<'a>(actions: impl Iterator<Item = (&'a Action, bool)>) -> (&'static str, bool) {
+    actions
+        .map(|(action, restoring)| review_action(action, restoring))
+        .reduce(|(first, risky), (next, more_risk)| {
+            (
+                if first == next { first } else { "apply" },
+                risky || more_risk,
+            )
+        })
+        .unwrap_or(("apply", false))
+}
+
 pub(super) struct Editor {
     name: Entity<InputState>,
     program: Entity<InputState>,
@@ -450,6 +483,9 @@ impl Shell {
             "delete" => self.t("删除任务", "Delete task"),
             "enable" => self.t("启用任务", "Enable task"),
             "disable" => self.t("禁用任务", "Disable task"),
+            "disable_service" => self.t("禁用服务", "Disable service"),
+            "restore" => self.t("从快照恢复", "Restore snapshot"),
+            "apply" => self.t("应用更改", "Apply changes"),
             "manual" => self.t("手动快照", "Manual snapshot"),
             "import" => self.t("导入快照", "Imported snapshot"),
             _ => self.t("未知", "Unknown"),
@@ -625,6 +661,25 @@ impl Shell {
         body
     }
 
+    /// Wait until editor inputs have joined the focus tree. Keep their focus
+    /// if set by the caller. Never let Tab reach a command behind the modal.
+    pub(super) fn sync_dialog_focus(&self, visible: bool, w: &mut Window, cx: &Cx) {
+        if visible == self.dialog_focus.contains_focused(w, cx) {
+            return;
+        }
+        let modal = self.dialog_focus.clone();
+        let owner = self.focus.clone();
+        w.on_next_frame(move |w, cx| {
+            if modal.is_rendered(w) {
+                if !modal.contains_focused(w, cx) {
+                    modal.focus(w, cx);
+                }
+            } else if modal.is_focused(w) || w.focused(cx).is_none_or(|h| !h.is_rendered(w)) {
+                owner.focus(w, cx);
+            }
+        });
+    }
+
     pub(super) fn overlay(&self, cx: &Cx) -> Div {
         let c = self.c;
         let mut buttons = line().justify_end().gap_2().flex_shrink_0();
@@ -646,7 +701,7 @@ impl Shell {
                         Tone::Neutral,
                         cx,
                         move |_, _, _| flag.store(true, Ordering::Release),
-                    ));
+                    ).focusable().tab_stop(true));
                 }
                 let title = if stopping {
                     self.t("正在完成当前操作", "Finishing the current operation")
@@ -698,7 +753,7 @@ impl Shell {
                     Tone::Selected,
                     cx,
                     |s, _, cx| s.inspect_cpu(cx),
-                ));
+                ).focusable().tab_stop(true));
                 (
                     self.t("谁在占用 CPU", "CPU leaders").into(),
                     self.cpu_report(report, cx),
@@ -721,7 +776,7 @@ impl Shell {
                             s.dialog = None;
                             s.jump(target.clone(), w, cx);
                         },
-                    ));
+                    ).focusable().tab_stop(true));
                 }
                 (title.clone(), text(message.clone(), 14., c.text))
             }
@@ -738,7 +793,7 @@ impl Shell {
                         s.focus.focus(w, cx);
                         s.review_editor(cx);
                     },
-                ));
+                ).focusable().tab_stop(true));
                 let title = if e.existing.is_some() {
                     self.t("编辑任务", "Edit task")
                 } else if e.raw {
@@ -782,20 +837,18 @@ impl Shell {
                 )
             }
             Dialog::Review { plans, skipped, .. } => {
-                let sensitive = plans.iter().any(|p| {
-                    matches!(
-                        p.action(),
-                        Action::DeleteTask
-                            | Action::Startup(Startup::Disabled)
-                            | Action::Stop
-                            | Action::StopTask
-                    )
-                });
+                let (verb, sensitive) = review_command(plans.iter().map(|p| (p.action(), p.restoring())));
                 if !self.loading {
+                    let action = self.action_name(verb);
+                    let label = if plans.len() > 1 || !skipped.is_empty() {
+                        format!("{action} ({})", plans.len())
+                    } else {
+                        action.to_owned()
+                    };
                     buttons = buttons.child(self.button(
                         "execute",
-                        self.t("确认执行", "Confirm and apply"),
-                        Some(I::Check),
+                        label,
+                        Some(if sensitive { I::CircleAlert } else { I::Check }),
                         if sensitive {
                             Tone::Danger
                         } else {
@@ -832,14 +885,28 @@ impl Shell {
             } else {
                 self.t("取消", "Cancel")
             };
-            buttons = buttons.child(self.button(
-                "cancel",
-                cancel,
-                None,
-                Tone::Neutral,
-                cx,
-                |s, w, cx| s.cancel_dialog(w, cx),
-            ));
+            let cancel_button = self
+                .button("cancel", cancel, None, Tone::Neutral, cx, |s, w, cx| {
+                    s.cancel_dialog(w, cx)
+                })
+                .focusable()
+                .tab_stop(true);
+            // One predictable exit at the right of a read-only message.
+            // In a review, keep Back/Cancel away from the operation itself.
+            buttons = if matches!(
+                dialog,
+                Dialog::Info(..) | Dialog::Event(_, _, None) | Dialog::CheckingCpu { .. }
+            ) {
+                buttons.child(cancel_button)
+            } else {
+                line().child(cancel_button).child(spacer()).child(buttons)
+            };
+            buttons = buttons
+                .w_full()
+                .flex_shrink_0()
+                .pt_3()
+                .border_t_1()
+                .border_color(c.line);
         }
         let (mark, color, stage) = match dialog {
             Dialog::Edit(_) => (I::CalendarClock, c.accent, Some("1 / 2")),
@@ -878,7 +945,7 @@ impl Shell {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::rgba(0x121b305f))
+            .bg(gpui::rgba(0x0b12205c))
             .flex()
             .items_center()
             .justify_center()
@@ -886,7 +953,7 @@ impl Shell {
                 self.panel()
                     .w(px(640.))
                     .max_w(gpui::relative(0.95))
-                    .rounded(px(16.))
+                    .rounded(px(design::RADIUS_PANEL + 4.))
                     .max_h(gpui::relative(0.89))
                     .p(px(22.))
                     .gap_4()
@@ -906,9 +973,9 @@ impl Shell {
                     .child(buttons)
                     .with_animation(
                         "dialog-show",
-                        Animation::new(Duration::from_millis(120))
-                            .with_easing(gpui::ease_out_quint()),
-                        |el, t| el.opacity(0.78 + 0.22 * t),
+                        Animation::new(Duration::from_millis(design::REVEAL_TIME))
+                            .with_easing(motion::ease),
+                        |el, t| el.opacity(0.82 + 0.18 * t),
                     ),
             )
     }
@@ -1059,5 +1126,40 @@ impl Shell {
         {
             self.save_file(format!("{}.xml", t.name()), task_xml::encode(xml), cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_names_the_operation_and_preserves_disruption_warnings() {
+        assert_eq!(
+            review_action(&Action::Startup(Startup::Disabled), false),
+            ("disable_service", true)
+        );
+        assert_eq!(review_action(&Action::DeleteTask, true), ("delete", true));
+        assert_eq!(
+            review_action(&Action::Enable(false), true),
+            ("disable", true)
+        );
+        assert_eq!(
+            review_action(&Action::Startup(Startup::Manual), true),
+            ("restore", false)
+        );
+        assert_eq!(review_action(&Action::Start, false), ("start", false));
+    }
+
+    #[test]
+    fn mixed_confirmation_never_describes_only_the_first_item() {
+        let start = (&Action::Start, false);
+        let stop = (&Action::Stop, false);
+        assert_eq!(review_command([start, start].into_iter()), ("start", false));
+        assert_eq!(
+            review_command([start, stop, start].into_iter()),
+            ("apply", true)
+        );
+        assert_eq!(review_command([stop, start].into_iter()), ("apply", true));
     }
 }
