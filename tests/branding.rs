@@ -22,6 +22,19 @@ fn windows_icon_contains_every_dpi_size_and_the_same_art_as_the_window() {
         for dimension in png[16..24].as_chunks::<4>().0 {
             assert_eq!(u32::from_be_bytes(*dimension) as usize, size);
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let frame = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+                .unwrap()
+                .into_rgba8();
+            let last = size as u32 - 1;
+            for (x, y) in [(0, 0), (last, 0), (0, last), (last, last)] {
+                assert_eq!(frame.get_pixel(x, y)[3], 0, "{size}px corner ({x}, {y})");
+            }
+            // The packaged artwork uses alpha 254 at the center.
+            let center = size as u32 / 2;
+            assert!(frame.get_pixel(center, center)[3] >= 254, "{size}px center");
+        }
         if size == 192 {
             assert!(png == WINDOW_IMAGE, "window and shell branding must match");
         }
