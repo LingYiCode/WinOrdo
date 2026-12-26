@@ -62,6 +62,7 @@ for path in Cargo.toml Cargo.lock build.rs LICENSE \
 done
 [[ -d $src/src/linux ]]
 diff -r src "$src/src"
+diff -r assets/navigation "$src/assets/navigation"
 [[ -z $(find "$src" \( -name '*.mp4' -o -name target -o -name node_modules \) -print -quit) ]]
 cargo metadata --locked --offline --manifest-path "$src/Cargo.toml" \
     --format-version 1 --filter-platform x86_64-unknown-linux-gnu > /dev/null

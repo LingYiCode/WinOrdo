@@ -7,7 +7,7 @@ grep -Eq '^license[[:space:]]*=[[:space:]]*"AGPL-3.0-only"' Cargo.toml
 
 paths=(Cargo.toml Cargo.lock LICENSE README.md build.rs src frontend examples
        tests scripts docs .github/workflows/windows.yml .gitattributes .gitignore
-       assets/fluent 'assets/LICENSE-*' assets/winordo.{ico,png,rc})
+       assets/navigation 'assets/LICENSE-*' assets/winordo.{ico,png,rc})
 commit=$(git rev-parse HEAD)
 dirty=$(git --no-optional-locks status --porcelain -- "${paths[@]}")
 if [[ -n $dirty ]]; then
