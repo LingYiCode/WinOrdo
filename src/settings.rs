@@ -105,21 +105,34 @@ impl Interface {
 
 pub const REFRESH_INTERVALS: [u64; 5] = [0, 15, 30, 60, 120];
 
+#[derive(Debug)]
+pub struct InvalidRefreshInterval;
+
+impl std::fmt::Display for InvalidRefreshInterval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Invalid refresh_seconds")
+    }
+}
+
+impl std::error::Error for InvalidRefreshInterval {}
+
 impl Preferences {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            REFRESH_INTERVALS.contains(&self.refresh_seconds),
+            InvalidRefreshInterval
+        );
+        Ok(())
+    }
+
     pub fn load(dir: &Path) -> Result<Self> {
         let prefs: Self = read_settings(dir, "config.toml")?;
-        ensure!(
-            REFRESH_INTERVALS.contains(&prefs.refresh_seconds),
-            "Invalid refresh_seconds"
-        );
+        prefs.validate()?;
         Ok(prefs)
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
-        ensure!(
-            REFRESH_INTERVALS.contains(&self.refresh_seconds),
-            "Invalid refresh_seconds"
-        );
+        self.validate()?;
         write_settings(dir, "config.toml", self)
     }
 }
@@ -130,4 +143,20 @@ pub fn data_dir() -> Result<PathBuf> {
         .parent()
         .context("Missing executable directory")?
         .join("winordo-data"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_refresh_interval_retains_its_type_and_diagnostic() {
+        let prefs = Preferences {
+            refresh_seconds: 1,
+            ..Default::default()
+        };
+        let error = prefs.validate().unwrap_err();
+        assert!(error.is::<InvalidRefreshInterval>());
+        assert_eq!(error.to_string(), "Invalid refresh_seconds");
+    }
 }

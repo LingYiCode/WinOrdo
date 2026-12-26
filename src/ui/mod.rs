@@ -326,6 +326,17 @@ struct Shell {
     signature: HashMap<String, String>,
 }
 
+fn settings_load_notice(file: &str, error: &anyhow::Error, language: Language) -> String {
+    let invalid_interval = error.is::<settings::InvalidRefreshInterval>();
+    let summary = match (language, invalid_interval) {
+        (Language::Zh, true) => "刷新间隔无效，已改用手动刷新".to_owned(),
+        (Language::En, true) => "Invalid interval. Using manual refresh.".to_owned(),
+        (Language::Zh, false) => format!("无法读取 {file}，已使用默认设置"),
+        (Language::En, false) => format!("Cannot read {file}. Using defaults."),
+    };
+    format!("{summary}\n\n{error:#}")
+}
+
 impl Shell {
     fn new(
         window: &mut Window,
@@ -335,9 +346,13 @@ impl Shell {
         prefs: Result<Preferences>,
         initial_inventory: InventoryTask,
     ) -> Self {
-        let mut notice = prefs.as_ref().err().map(|e| format!("{e:#}"));
+        let language = prefs.as_ref().map(|p| p.language).unwrap_or_default();
+        let mut notice = prefs
+            .as_ref()
+            .err()
+            .map(|e| settings_load_notice("config.toml", e, language));
         let ui = Interface::load(&dir).unwrap_or_else(|e| {
-            notice = Some(format!("{e:#}"));
+            notice = Some(settings_load_notice("interface.toml", &e, language));
             Interface {
                 guide_completed: true,
                 ..Default::default()
@@ -345,7 +360,7 @@ impl Shell {
         });
         motion::apply(ui.reduced_motion, cx);
         let appearance = Appearance::load(&dir).unwrap_or_else(|e| {
-            notice.get_or_insert_with(|| format!("{e:#}"));
+            notice.get_or_insert_with(|| settings_load_notice("appearance.toml", &e, language));
             Appearance::default()
         });
         let prefs = prefs.unwrap_or_default();
@@ -1048,6 +1063,48 @@ impl Render for Shell {
 #[cfg(test)]
 mod header_tests {
     use super::*;
+
+    #[test]
+    fn startup_notices_name_the_settings_file_and_preserve_read_errors() {
+        let parse = toml::from_str::<Preferences>("not_valid_toml").unwrap_err();
+        let error = anyhow::Error::new(parse).context("config.toml".to_owned());
+        let message = settings_load_notice("config.toml", &error, Language::Zh);
+        assert_eq!(
+            notice_summary(&message),
+            "无法读取 config.toml，已使用默认设置"
+        );
+        assert!(message.ends_with(&format!("\n\n{error:#}")));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied).into();
+        for file in ["config.toml", "interface.toml", "appearance.toml"] {
+            let message = settings_load_notice(file, &denied, Language::En);
+            assert_eq!(
+                notice_summary(&message),
+                format!("Cannot read {file}. Using defaults.")
+            );
+            assert!(message.ends_with(&format!("\n\n{denied:#}")));
+        }
+    }
+
+    #[test]
+    fn invalid_refresh_interval_explains_the_manual_fallback() {
+        let error = anyhow::Error::new(settings::InvalidRefreshInterval);
+        for (language, expected) in [(Language::Zh, "手动刷新"), (Language::En, "manual refresh")]
+        {
+            let message = settings_load_notice("config.toml", &error, language);
+            assert!(notice_summary(&message).contains(expected));
+            assert!(message.ends_with("Invalid refresh_seconds"));
+        }
+    }
+
+    #[test]
+    fn static_diagnostics_are_not_refresh_validation_errors() {
+        let error = anyhow::anyhow!("Invalid refresh_seconds");
+        let message = settings_load_notice("config.toml", &error, Language::Zh);
+        assert_eq!(
+            notice_summary(&message),
+            "无法读取 config.toml，已使用默认设置"
+        );
+    }
 
     #[test]
     fn search_hints_leave_room_for_the_shortcut_in_both_languages() {
