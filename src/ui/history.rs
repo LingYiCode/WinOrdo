@@ -103,10 +103,37 @@ fn has_snapshot_source(data: &Inventory) -> bool {
             .any(|t| t.enabled.is_some() && t.xml.is_some())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreState {
+    Matches,
+    Review,
+    Blocked,
+}
+
+struct SnapshotComparison {
+    state: RestoreState,
+    summary: String,
+}
+
+fn restore_unavailable(comparison: Option<&SnapshotComparison>) -> Option<&str> {
+    // Multiple selections and unreadable configurations still go through review.
+    comparison
+        .filter(|c| c.state != RestoreState::Review)
+        .map(|c| c.summary.as_str())
+}
+
 // Name the changed fields without copying command lines, accounts or XML
 // into the summary. Plan::restore still checks the full service identity.
-fn snapshot_difference(saved: &Config, current: &Config, english: bool) -> Option<String> {
+fn snapshot_comparison(saved: &Config, current: &Config, english: bool) -> SnapshotComparison {
     let t = |zh: &'static str, en: &'static str| if english { en } else { zh };
+    let matched = || SnapshotComparison {
+        state: RestoreState::Matches,
+        summary: t(
+            "与快照一致，无需恢复。",
+            "Matches snapshot. No restore needed.",
+        )
+        .into(),
+    };
     let message = match (saved, current) {
         (
             Config::Service {
@@ -121,28 +148,32 @@ fn snapshot_difference(saved: &Config, current: &Config, english: bool) -> Optio
             },
         ) => {
             let identity = match (command != cmd, account != user) {
-                (true, true) => t("启动命令和登录账户", "Startup command and logon account"),
-                (true, false) => t("启动命令", "Startup command"),
-                (false, true) => t("登录账户", "Logon account"),
-                (false, false) => {
-                    return (startup != now).then(|| {
-                        t(
-                            "启动类型与快照不同。",
-                            "Startup type differs from the snapshot.",
-                        )
-                        .into()
-                    });
-                }
+                (true, true) => Some(t("启动命令和登录账户", "Startup command and logon account")),
+                (true, false) => Some(t("启动命令", "Startup command")),
+                (false, true) => Some(t("登录账户", "Logon account")),
+                (false, false) => None,
             };
-            let mut warning = identity.to_owned();
-            warning.push_str(t(
-                "已变更，无法自动恢复。",
-                " changed. Automatic restore is blocked.",
-            ));
-            if startup != now {
-                warning.push_str(t("\n启动类型也已变更。", "\nStartup type also changed."));
+            if let Some(identity) = identity {
+                let mut warning = identity.to_owned();
+                warning.push_str(t(
+                    "已变更，无法自动恢复。",
+                    " changed. Automatic restore is blocked.",
+                ));
+                if startup != now {
+                    warning.push_str(t("\n启动类型也已变更。", "\nStartup type also changed."));
+                }
+                return SnapshotComparison {
+                    state: RestoreState::Blocked,
+                    summary: warning,
+                };
             }
-            return Some(warning);
+            if startup == now {
+                return matched();
+            }
+            t(
+                "启动类型与快照不同。",
+                "Startup type differs from the snapshot.",
+            )
         }
         (
             Config::Task { enabled, xml },
@@ -164,9 +195,9 @@ fn snapshot_difference(saved: &Config, current: &Config, english: bool) -> Optio
                 "启用状态与快照不同。",
                 "Enabled state differs from the snapshot.",
             ),
-            (false, false) => return None,
+            (false, false) => return matched(),
         },
-        (Config::Absent, Config::Absent) => return None,
+        (Config::Absent, Config::Absent) => return matched(),
         (Config::Absent, Config::Task { .. }) => {
             t("快照中没有此任务。", "The task was absent in the snapshot.")
         }
@@ -178,7 +209,10 @@ fn snapshot_difference(saved: &Config, current: &Config, english: bool) -> Optio
             "Configuration type differs from the snapshot.",
         ),
     };
-    Some(message.into())
+    SnapshotComparison {
+        state: RestoreState::Review,
+        summary: message.into(),
+    }
 }
 
 impl Shell {
@@ -662,25 +696,45 @@ impl Shell {
         row
     }
 
-    fn history_actions(&self, cx: &Cx) -> Div {
-        line()
-            .gap_2()
-            .child(self.snapshot_button(
+    fn history_actions(&self, comparison: Option<&SnapshotComparison>, cx: &Cx) -> Div {
+        let label = self.t("预览恢复", "Review restore");
+        let restore = if let Some(reason) = restore_unavailable(comparison) {
+            // Keep the primary button's dimensions without attaching a click or focus handler.
+            line()
+                .id("restore")
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .aria_description(reason.to_owned())
+                .h(px(design::CONTROL_HEIGHT))
+                .min_h(px(design::CONTROL_MIN_HEIGHT))
+                .gap(px(design::BUTTON_GAP))
+                .px(px(design::BUTTON_PADDING_X))
+                .rounded(px(design::RADIUS_CONTROL))
+                .border_1()
+                .border_color(self.c.line)
+                .bg(self.c.bg)
+                .flex_shrink_0()
+                .cursor_default()
+                .child(icon(I::Undo2, design::BUTTON_ICON_SIZE, self.c.muted))
+                .child(strong(label, design::CONTROL_FONT_SIZE, self.c.muted).whitespace_nowrap())
+        } else {
+            self.snapshot_button(
                 "restore",
-                self.t("预览恢复", "Review restore"),
+                label,
                 Some(I::Undo2),
                 Tone::Primary,
                 cx,
                 |s, _, _| s.restore(),
-            ))
-            .child(self.snapshot_button(
-                "export",
-                self.t("导出", "Export"),
-                Some(I::Download),
-                Tone::Neutral,
-                cx,
-                |s, _, cx| s.export_records(cx),
-            ))
+            )
+        };
+        line().gap_2().child(restore).child(self.snapshot_button(
+            "export",
+            self.t("导出", "Export"),
+            Some(I::Download),
+            Tone::Neutral,
+            cx,
+            |s, _, cx| s.export_records(cx),
+        ))
     }
 
     fn snapshot_value(&self, label: &'static str, value: &Config) -> Div {
@@ -740,7 +794,7 @@ impl Shell {
                         .child(spacer())
                         .child(clear()),
                 )
-                .child(self.history_actions(cx))
+                .child(self.history_actions(None, cx))
                 .child(text(note, design::CAPTION, c.muted))
                 .child(self.divider())
                 .children(chosen.into_iter().map(|r| {
@@ -791,7 +845,12 @@ impl Shell {
                 block = block.child(self.history_versions(versions, cx));
             }
         }
-        block = block.child(self.history_actions(cx));
+        let current = Snapshot::from_inventory(&self.data, &h.before.target);
+        let comparison = current
+            .as_ref()
+            .ok()
+            .map(|now| snapshot_comparison(&h.before.config, &now.config, self.en()));
+        block = block.child(self.history_actions(comparison.as_ref(), cx));
         if let Some(batch) = h.batch
             && matches!(h.status.as_str(), "applied" | "saved")
         {
@@ -826,14 +885,13 @@ impl Shell {
             }
         }
         // Keep the comparison above potentially long XML previews.
-        let current = Snapshot::from_inventory(&self.data, &h.before.target);
-        if let Ok(now) = &current {
-            block = block.child(
-                match snapshot_difference(&h.before.config, &now.config, self.en()) {
-                    Some(summary) => text(summary, 13., c.warn),
-                    None => text(self.t("与快照一致", "Matches snapshot"), 13., c.good),
-                },
-            );
+        if let Some(comparison) = comparison {
+            let color = if comparison.state == RestoreState::Matches {
+                c.good
+            } else {
+                c.warn
+            };
+            block = block.child(text(comparison.summary, 13., color));
         }
         block = block
             .child(text(note, design::CAPTION, c.muted))
@@ -884,6 +942,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_matched_or_blocked_single_snapshots_disable_restore_review() {
+        assert_eq!(restore_unavailable(None), None);
+        for state in [
+            RestoreState::Matches,
+            RestoreState::Blocked,
+            RestoreState::Review,
+        ] {
+            let comparison = SnapshotComparison {
+                state,
+                summary: "reason".into(),
+            };
+            let reason = restore_unavailable(Some(&comparison));
+            match state {
+                RestoreState::Review => assert_eq!(reason, None),
+                RestoreState::Matches | RestoreState::Blocked => assert_eq!(reason, Some("reason")),
+            }
+        }
+    }
+
+    #[test]
     fn service_differences_name_identity_changes_without_revealing_values() {
         let service = |startup, command: &str, account: &str| Config::Service {
             startup,
@@ -891,28 +969,32 @@ mod tests {
             account: account.to_owned(),
         };
         let saved = service(Startup::Automatic, "private-old", "private-user");
-        assert_eq!(snapshot_difference(&saved, &saved, false), None);
-        let describe = |current, english| {
-            let summary = snapshot_difference(&saved, &current, english).unwrap();
-            assert!(!summary.contains("private-"));
-            summary
+        assert_eq!(
+            snapshot_comparison(&saved, &saved, false).state,
+            RestoreState::Matches
+        );
+        let describe = |current, english, expected| {
+            let result = snapshot_comparison(&saved, &current, english);
+            assert_eq!(result.state, expected);
+            assert!(!result.summary.contains("private-"));
+            result.summary
         };
         let startup = service(Startup::Manual, "private-old", "private-user");
-        let message = describe(startup, true);
+        let message = describe(startup, true, RestoreState::Review);
         assert!(message.contains("Startup type") && !message.contains("blocked"));
 
         let command = service(Startup::Automatic, "private-new", "private-user");
-        let message = describe(command, false);
+        let message = describe(command, false, RestoreState::Blocked);
         assert!(message.contains("启动命令") && !message.contains("登录账户"));
         assert!(message.contains("无法自动恢复"));
 
         let account = service(Startup::Automatic, "private-old", "private-admin");
-        let message = describe(account, true);
+        let message = describe(account, true, RestoreState::Blocked);
         assert!(message.contains("Logon account") && !message.contains("command"));
         assert!(message.contains("Automatic restore is blocked"));
 
         let all = service(Startup::Manual, "private-new", "private-admin");
-        let message = describe(all, false);
+        let message = describe(all, false, RestoreState::Blocked);
         for field in ["启动类型", "启动命令", "登录账户", "无法自动恢复"] {
             assert!(message.contains(field));
         }
@@ -925,31 +1007,32 @@ mod tests {
             xml: xml.into(),
         };
         let saved = task(true, "old-xml");
-        assert_eq!(snapshot_difference(&saved, &saved, true), None);
+        assert_eq!(
+            snapshot_comparison(&saved, &saved, true).state,
+            RestoreState::Matches
+        );
         for (current, definition, state) in [
             (task(true, "new-xml"), true, false),
             (task(false, "old-xml"), false, true),
             (task(false, "new-xml"), false, true),
         ] {
-            let summary = snapshot_difference(&saved, &current, false).unwrap();
+            let result = snapshot_comparison(&saved, &current, false);
+            assert_eq!(result.state, RestoreState::Review);
+            let summary = result.summary;
             assert_eq!(summary.contains("任务定义"), definition);
             assert_eq!(summary.contains("启用状态"), state);
             assert!(!summary.contains("xml"));
         }
         assert_eq!(
-            snapshot_difference(&Config::Absent, &Config::Absent, true),
-            None
+            snapshot_comparison(&Config::Absent, &Config::Absent, true).state,
+            RestoreState::Matches
         );
-        assert!(
-            snapshot_difference(&saved, &Config::Absent, true)
-                .unwrap()
-                .contains("missing")
-        );
-        assert!(
-            snapshot_difference(&Config::Absent, &saved, true)
-                .unwrap()
-                .contains("absent")
-        );
+        let missing = snapshot_comparison(&saved, &Config::Absent, true);
+        assert_eq!(missing.state, RestoreState::Review);
+        assert!(missing.summary.contains("missing"));
+        let created = snapshot_comparison(&Config::Absent, &saved, true);
+        assert_eq!(created.state, RestoreState::Review);
+        assert!(created.summary.contains("absent"));
     }
 
     #[test]
@@ -961,8 +1044,8 @@ mod tests {
             ),
         };
         let (saved, current) = (task(true), task(false));
-        let zh = snapshot_difference(&saved, &current, false).unwrap();
-        let en = snapshot_difference(&saved, &current, true).unwrap();
+        let zh = snapshot_comparison(&saved, &current, false).summary;
+        let en = snapshot_comparison(&saved, &current, true).summary;
         assert!(zh.contains("启用状态") && zh.contains("XML") && !zh.contains("任务定义"));
         assert!(en.contains("Enabled state") && en.contains("XML") && !en.contains("definition"));
     }
