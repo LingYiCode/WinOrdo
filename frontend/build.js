@@ -1,5 +1,5 @@
 // The desktop application reads compiled constants and never needs a JS runtime.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { compile } from "./design.ts";
 
 const source = new URL("theme.css", import.meta.url);
@@ -35,11 +35,26 @@ for (const [key, value] of Object.entries(day.palette))
 for (const key of keys) lines.push("        " + key + ",");
 lines.push("    }", "}", "");
 const result = lines.join("\n");
-if (process.argv.includes("--check")) {
-  if (readFileSync(target, "utf8").replaceAll("\r\n", "\n") !== result)
-    throw new Error("Native styles are stale. Run npm --prefix frontend run build.");
+let current;
+try {
+  current = readFileSync(target, "utf8").replaceAll("\r\n", "\n");
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+if (current === result) {
+  // Keep Cargo's include! dependency untouched after a no-op edit.
   console.log("Native styles match the frontend.");
+} else if (process.argv.includes("--check")) {
+  throw new Error("Native styles are stale. Run npm --prefix frontend run build.");
 } else {
-  writeFileSync(target, result);
+  // Publish a complete module in one rename so readers never see a partial write.
+  const temporary = new URL(`generated.rs.${process.pid}.tmp`, import.meta.url);
+  try {
+    writeFileSync(temporary, result, { flag: "wx" });
+    renameSync(temporary, target);
+  } catch (error) {
+    if (error.code !== "EEXIST") rmSync(temporary, { force: true });
+    throw error;
+  }
   console.log("Updated frontend/generated.rs");
 }
