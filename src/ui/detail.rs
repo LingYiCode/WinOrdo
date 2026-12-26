@@ -7,6 +7,13 @@ fn shown(s: &str) -> &str {
     if s.trim().is_empty() { "—" } else { s }
 }
 
+fn startup_choice(button: gpui::Stateful<Div>, current: bool) -> impl IntoElement {
+    button
+        .when(!current, |el| el.focusable().tab_stop(true))
+        .aria_toggled(current.into())
+        .map(reveal_on_focus)
+}
+
 // A mixed selection offers a command when at least one item can use it.
 // Plan::prepare still checks every target and reports skipped items at review.
 fn service_commands(items: &[&Service]) -> Vec<Action> {
@@ -170,7 +177,8 @@ impl Shell {
                 .when(tone == Tone::Primary, |button| {
                     button.focus_visible(|style| style.border_color(self.c.text))
                 })
-                .px(px(8.)),
+                .px(px(8.))
+                .map(reveal_on_focus),
             );
         }
         Some(group)
@@ -216,7 +224,6 @@ impl Shell {
                     )
                     .flex_1()
                     .px(px(6.))
-                    .when(!active, |el| el.focusable().tab_stop(true))
                     .when(active, |el| {
                         el.cursor_default()
                             .child(line().absolute().left(px(6.)).child(icon(
@@ -225,7 +232,7 @@ impl Shell {
                                 self.c.accent,
                             )))
                     })
-                    .aria_toggled(active.into()),
+                    .map(|button| startup_choice(button, active)),
                 );
             }
             group = group.child(row);
@@ -261,7 +268,8 @@ impl Shell {
                 )
                 .focusable()
                 .tab_stop(true)
-                .px(px(5.)),
+                .px(px(5.))
+                .map(reveal_on_focus),
             );
         }
         tools = tools.child(
@@ -276,7 +284,8 @@ impl Shell {
             .aria_label(copy)
             .focusable()
             .tab_stop(true)
-            .tooltip(move |w, cx| Tooltip::new(copy).build(w, cx)),
+            .tooltip(move |w, cx| Tooltip::new(copy).build(w, cx))
+            .map(reveal_on_focus),
         );
         stack()
             .flex_shrink_0()
@@ -396,7 +405,8 @@ impl Shell {
                         move |s, w, cx| s.locate_host(pid, &name, w, cx),
                     )
                     .focusable()
-                    .tab_stop(true),
+                    .tab_stop(true)
+                    .map(reveal_on_focus),
                 );
             }
         }
@@ -428,7 +438,8 @@ impl Shell {
                         move |s, _, cx| s.signature_check(file.clone(), cx),
                     )
                     .focusable()
-                    .tab_stop(true),
+                    .tab_stop(true)
+                    .map(reveal_on_focus),
                 );
             }
         }
@@ -444,7 +455,8 @@ impl Shell {
                     |s, _, cx| s.save_selected(cx),
                 )
                 .focusable()
-                .tab_stop(true),
+                .tab_stop(true)
+                .map(reveal_on_focus),
             )
     }
 
@@ -475,7 +487,8 @@ impl Shell {
                         .focusable()
                         .tab_stop(true)
                         .flex_1()
-                        .px(px(6.)),
+                        .px(px(6.))
+                        .map(reveal_on_focus),
                     )
                     .child(
                         self.button(
@@ -489,7 +502,8 @@ impl Shell {
                         .focusable()
                         .tab_stop(true)
                         .flex_1()
-                        .px(px(6.)),
+                        .px(px(6.))
+                        .map(reveal_on_focus),
                     ),
             );
         }
@@ -554,7 +568,8 @@ impl Shell {
                     |s, _, cx| s.save_selected(cx),
                 )
                 .focusable()
-                .tab_stop(true),
+                .tab_stop(true)
+                .map(reveal_on_focus),
             )
     }
     fn copy_selected(&mut self, cx: &mut Cx) {
@@ -613,7 +628,8 @@ impl Shell {
                             )
                             .focusable()
                             .tab_stop(true)
-                            .px(px(5.)),
+                            .px(px(5.))
+                            .map(reveal_on_focus),
                         ),
                 )
                 .child(self.divider())
@@ -632,7 +648,8 @@ impl Shell {
                         |s, _, cx| s.save_selected(cx),
                     )
                     .focusable()
-                    .tab_stop(true),
+                    .tab_stop(true)
+                    .map(reveal_on_focus),
                 )
                 .child(self.divider())
                 .children(
@@ -661,6 +678,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_choices_keep_the_current_mode_out_of_keyboard_navigation() {
+        use gpui::{AccessibleAction, Element, Role, accesskit::Node};
+        for current in [true, false] {
+            let button =
+                startup_choice(line().id("mode").role(Role::Button), current).into_element();
+            let mut node = Node::new(button.a11y_role().unwrap());
+            button.write_a11y_info(&mut node);
+            assert_eq!(node.toggled(), Some(current.into()));
+            assert_eq!(node.supports_action(AccessibleAction::Focus), !current);
+        }
+    }
 
     #[test]
     fn disabled_services_may_stop_but_cannot_start_or_restart() {
