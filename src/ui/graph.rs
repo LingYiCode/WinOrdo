@@ -24,6 +24,8 @@ const HEADER_HEIGHT: f32 = 47.;
 const SELECTION_HEIGHT: f32 = 53.;
 const SIDEBAR_GAP_REM: f32 = 0.75;
 const LEGEND_GAP_REM: f32 = 0.5;
+const MIN_ZOOM: f32 = 0.50;
+const MAX_ZOOM: f32 = 1.65;
 
 fn sidebar_width(compact: bool) -> f32 {
     if compact { 186. } else { 226. }
@@ -133,11 +135,22 @@ impl Diagram {
         self.focus = Some(name.to_owned());
     }
 
+    fn can_magnify(&self, increase: bool) -> bool {
+        self.zoom > 0.
+            && if increase {
+                self.zoom < MAX_ZOOM
+            } else {
+                self.zoom > MIN_ZOOM
+            }
+    }
+
     fn magnify(&mut self, delta: f32, mouse: Option<Pos>) {
-        if self.zoom <= 0. {
+        // Automatic fit may go below the manual minimum. A wheel-down event
+        // must not zoom the graph in or turn auto-fit into a manual scale.
+        if self.zoom <= 0. || (delta != 0. && !self.can_magnify(delta > 0.)) {
             return;
         }
-        let z = (self.zoom + delta).clamp(0.5, 1.65);
+        let z = (self.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
         let anchor = mouse
             .map(|p| p - self.viewport.get().center())
             .unwrap_or_default();
@@ -310,6 +323,66 @@ impl Shell {
         } else {
             1.
         };
+        let c = self.c;
+        let magnify = |increase: bool| {
+            let (id, label, glyph, delta) = if increase {
+                ("zoom-in", self.t("放大", "Zoom in"), I::ZoomIn, 0.1)
+            } else {
+                ("zoom-out", self.t("缩小", "Zoom out"), I::ZoomOut, -0.1)
+            };
+            let enabled = self.graph.can_magnify(increase);
+            let hint = format!("{label}  ·  {}", self.t("Ctrl + 滚轮", "Ctrl + wheel"));
+            self.button(id, "", Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
+                if enabled {
+                    s.graph.magnify(delta, None);
+                    s.focus.focus(w, cx);
+                }
+            })
+            .h(px(design::CONTROL_HEIGHT - 2.))
+            .aria_label(label)
+            .when(enabled, |el| el.focusable().tab_stop(true))
+            .when(!enabled, |el| el.opacity(0.4).cursor_default())
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+        };
+        let restore = self.t("缩放到 100%", "Zoom to 100%");
+        let fit = self.t(
+            "重置节点位置并适应画布",
+            "Reset positions and fit the graph",
+        );
+        let controls = line()
+            .id("graph-zoom")
+            .role(gpui::Role::Group)
+            .aria_label(self.t("图表缩放", "Graph zoom"))
+            .flex_shrink_0()
+            .h(px(design::CONTROL_HEIGHT))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.line)
+            .rounded(px(design::RADIUS_CONTROL))
+            .child(magnify(false))
+            .child(div().h(px(14.)).w(px(1.)).bg(c.line))
+            .child(
+                self.button(
+                    "zoom-actual",
+                    format!("{:.0}%", zoom * 100.),
+                    None,
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| {
+                        s.graph.magnify(1. - s.graph.zoom, None);
+                        s.focus.focus(w, cx);
+                    },
+                )
+                .w(px(62.))
+                .h(px(design::CONTROL_HEIGHT - 2.))
+                .aria_description(restore)
+                .focusable()
+                .tab_stop(true)
+                .font_features(design::tabular())
+                .tooltip(move |w, cx| Tooltip::new(restore).build(w, cx)),
+            )
+            .child(div().h(px(14.)).w(px(1.)).bg(c.line))
+            .child(magnify(true));
         vec![
             self.segments(
                 "dependency-direction",
@@ -319,7 +392,7 @@ impl Shell {
                 ],
                 self.graph.reverse as usize,
                 cx,
-                |s, i, _, _| {
+                |s, i, w, cx| {
                     s.graph.reverse = i == 1;
                     if s.graph.browsing() {
                         if let Some(b) = s.graph.browser.as_mut() {
@@ -331,53 +404,26 @@ impl Shell {
                     } else {
                         s.graph.reset();
                     }
+                    s.focus.focus(w, cx);
                 },
             )
             .into_any_element(),
-            div()
-                .w(px(1.))
-                .h(px(18.))
-                .bg(self.c.line)
-                .mx_1()
-                .into_any_element(),
-            self.button(
-                "zoom-out",
-                "",
-                Some(I::ZoomOut),
-                Tone::Neutral,
-                cx,
-                |s, _, _| s.graph.magnify(-0.1, None),
-            )
-            .into_any_element(),
-            self.button(
-                "zoom-actual",
-                format!("{:.0}%", zoom * 100.),
-                None,
-                Tone::Quiet,
-                cx,
-                |s, _, _| {
-                    s.graph.magnify(1. - s.graph.zoom, None);
-                },
-            )
-            .w(px(58.))
-            .into_any_element(),
-            self.button(
-                "zoom-in",
-                "",
-                Some(I::ZoomIn),
-                Tone::Neutral,
-                cx,
-                |s, _, _| s.graph.magnify(0.1, None),
-            )
-            .into_any_element(),
+            spacer().into_any_element(),
+            controls.into_any_element(),
             self.button(
                 "graph-fit",
                 self.t("适应画布", "Fit"),
                 Some(I::ScanSearch),
                 Tone::Neutral,
                 cx,
-                |s, _, _| s.graph.fit(),
+                |s, w, cx| {
+                    s.graph.fit();
+                    s.focus.focus(w, cx);
+                },
             )
+            .focusable()
+            .tab_stop(true)
+            .tooltip(move |w, cx| Tooltip::new(fit).build(w, cx))
             .into_any_element(),
         ]
     }
@@ -421,6 +467,7 @@ impl Shell {
                                         let svc = &s.data.services[index];
                                         let target = Target::Service(svc.name.clone());
                                         let active = s.selected.as_ref() == Some(&target);
+                                        let full_name = svc.name.clone();
                                         Some(
                                             line()
                                                 .id(("graph-service", i))
@@ -432,6 +479,9 @@ impl Shell {
                                                 .when(active, |el| el.bg(c.tint))
                                                 .when(!active, |el| {
                                                     el.hover(move |el| el.bg(c.hover))
+                                                })
+                                                .tooltip(move |w, cx| {
+                                                    Tooltip::new(full_name.clone()).build(w, cx)
                                                 })
                                                 .child(dot(s.state(svc.state).1))
                                                 .child(
@@ -954,9 +1004,18 @@ impl Shell {
         } else {
             format!("直接 {direct} 项  ·  间接 {indirect} 项")
         };
+        let full_name = root.name.clone();
+        let title = strong(root.name.clone(), 15., c.text)
+            .id("graph-root-label")
+            .truncate()
+            .min_w(px(32.))
+            .tooltip(move |w, cx| Tooltip::new(full_name.clone()).build(w, cx));
+        let summary = text(label, 12., c.muted)
+            .font_features(design::tabular())
+            .truncate();
         let mut row = line()
-            .gap_3()
-            .px_4()
+            .gap(px(if self.compact { 7. } else { 12. }))
+            .px(px(if self.compact { 11. } else { 16. }))
             .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .child(icon(
@@ -964,13 +1023,15 @@ impl Shell {
                 17.,
                 if reverse { c.violet } else { c.accent },
             ))
-            .child(
-                strong(root.name.clone(), 15., c.text)
-                    .truncate()
-                    .min_w(px(32.)),
-            )
-            .child(text(label, 12., c.muted).whitespace_nowrap())
-            .child(spacer());
+            .child(if self.compact {
+                stack().flex_1().child(title).child(summary)
+            } else {
+                line()
+                    .flex_1()
+                    .gap_3()
+                    .child(title)
+                    .child(summary.flex_shrink_0())
+            });
         if survey.flagged > 0 || self.graph.browser.as_ref().is_some_and(|b| b.checked_only) {
             row = row.child(self.inspection_button(&survey, cx));
         }
@@ -996,7 +1057,9 @@ impl Shell {
                     cx,
                     |s, w, cx| s.toggle_paths(w, cx),
                 )
-                .h(px(29.)),
+                .h(px(29.))
+                .focusable()
+                .tab_stop(true),
             );
         }
         if root.open && root.pages > 1 {
@@ -1033,14 +1096,19 @@ impl Shell {
                     }
                 },
             )
-            .when(!enabled, |el| el.opacity(0.38))
+            .aria_label(title)
+            .when(enabled, |el| el.focusable().tab_stop(true))
+            .when(!enabled, |el| el.opacity(0.38).cursor_default())
             .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
         };
         line()
             .gap_1()
             .flex_shrink_0()
             .child(arrow(false))
-            .child(text(format!("{} / {pages}", page + 1), 12., self.c.muted))
+            .child(
+                text(format!("{} / {pages}", page + 1), 12., self.c.muted)
+                    .font_features(design::tabular()),
+            )
             .child(arrow(true))
     }
 
@@ -1087,6 +1155,7 @@ impl Shell {
         } else {
             self.t("驱动或不可管理的依赖项", "Driver or read-only dependency")
         };
+        let full_path = title.clone();
         let mut bottom = line()
             .h(px(SELECTION_HEIGHT))
             .flex_shrink_0()
@@ -1095,7 +1164,9 @@ impl Shell {
             .child(icon(I::MousePointerClick, 16., c.muted))
             .child(
                 stack()
+                    .id("graph-selection-path")
                     .flex_1()
+                    .tooltip(move |w, cx| Tooltip::new(full_path.clone()).build(w, cx))
                     .child(strong(title, 13., c.text).truncate())
                     .child(text(hint.to_owned(), 12., c.muted).truncate()),
             );
@@ -1148,13 +1219,14 @@ impl Shell {
                     ))
                 });
         };
+        let instant = cx.reduce_motion() || window.last_input_was_keyboard();
         let map = self.graph.prepare(
             &self.index.graph,
             root,
             window,
             self.compact,
             self.short,
-            cx.reduce_motion(),
+            instant,
         );
         let hint = if self.index.graph.incomplete {
             self.t(
@@ -1448,7 +1520,11 @@ impl Shell {
         let Some(b) = self.graph.browser.as_ref() else {
             return false;
         };
-        if b.matches.is_empty() || key.modifiers.alt || key.modifiers.control {
+        if b.matches.is_empty()
+            || key.modifiers.alt
+            || key.modifiers.control
+            || (!self.search.focus_handle(cx).is_focused(w) && !self.focus.is_focused(w))
+        {
             return false;
         }
         let step = match key.key.as_str() {
@@ -1537,6 +1613,7 @@ impl Shell {
                     .filter_map(|i| {
                         let b = s.graph.browser.as_ref()?;
                         let node = &b.survey.routes.nodes[*b.matches.get(i)?];
+                        let full_name = node.name.clone();
                         let active = i == b.current;
                         let state = s
                             .index
@@ -1559,6 +1636,7 @@ impl Shell {
                                 .cursor_pointer()
                                 .when(active, |el| el.bg(c.tint))
                                 .when(!active, |el| el.hover(move |el| el.bg(c.hover)))
+                                .tooltip(move |w, cx| Tooltip::new(full_name.clone()).build(w, cx))
                                 .child(dot(s.state(state).1))
                                 .child(
                                     c.matched_text(
@@ -1615,5 +1693,36 @@ impl Shell {
                 .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
         );
         panel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zooming_out_below_manual_minimum_preserves_automatic_fit() {
+        let mut graph = Diagram {
+            zoom: 0.47,
+            ..Default::default()
+        };
+        assert!(!graph.can_magnify(false));
+        graph.magnify(-0.1, None);
+        assert!(graph.manual.is_none());
+        graph.magnify(0.1, None);
+        assert!(graph.manual.is_some_and(|value| value > graph.zoom));
+    }
+
+    #[test]
+    fn zoom_limit_applies_to_buttons_and_wheel() {
+        let mut graph = Diagram {
+            zoom: MAX_ZOOM - 0.02,
+            ..Default::default()
+        };
+        graph.magnify(0.1, None);
+        assert_eq!(graph.manual, Some(MAX_ZOOM));
+        graph.zoom = MAX_ZOOM;
+        assert!(!graph.can_magnify(true));
+        assert!(graph.can_magnify(false));
     }
 }
