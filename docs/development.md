@@ -42,6 +42,7 @@ cargo build --release --locked
 - 在 `:root` 调整字体、行高、按钮和状态标签尺寸。调整 `--control-height` 后，底栏会为按钮和边框预留空间。快速跳转的行高和可见区域高度都跟随 `--quick-row-height`。
 - 窗口宽度低于 `--nav-icons-below` 时，导航栏隐藏未选中标签的文字。低于 `--compact-below` 时，页面采用紧凑布局。英文界面使用带 `-en` 的变量。窗口高度低于 `--short-below` 时减小页面间距。
 - 浅色和深色主题各自使用 `--tint-strength` 和 `--highlight-strength` 调整选中与高亮背景。导航标记按移动距离计算时长，范围由 `--nav-travel-min-time` 与 `--nav-travel-max-time` 决定。
+- `:root` 中的 `--badge-strength` 控制状态标签底色的不透明度。生成样式时，脚本会在两种主题和每种强调色下，把标签底色分别叠加到普通、悬停和选中行的背景上。只要标签文字与叠色后背景的对比度低于 4.5∶1，生成就会失败。
 
 [design.ts](../frontend/design.ts) 读取约定的属性，检查单位、尺寸关系、字号层级和文字对比度，计算配色并为缓动曲线生成采样点。[build.js](../frontend/build.js) 把结果写入 [generated.rs](../frontend/generated.rs)，由 [原生界面](../src/ui/design.rs) 在编译时引入。新增属性时需要在 TypeScript 中声明、校验，并在 Rust 组件中使用。
 
@@ -108,6 +109,7 @@ cargo run --release --locked --example search
 .\scripts\measure.ps1 -Exe .\target\release\winordo.exe -Seconds 15 -FirstRun
 .\scripts\measure.ps1 -Exe .\target\release\winordo.exe -Seconds 190
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -Rounds 20
+.\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckShortcuts
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckSettings
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckCpu
 ```
@@ -115,6 +117,7 @@ cargo run --release --locked --example search
 - [匹配基准](../examples/search.rs)报告本机清单及重复扩展的万条数据的匹配耗时，另测快速跳转高亮和活动索引。计时不含加载、按键和绘制。
 - [窗口测量](../scripts/measure.ps1)只在内存中观察应用窗口的像素，估算首次出现内容的时间。默认跳过引导，`-FirstRun` 测新用户看到的引导页。等待 5 秒后测工作集、私有提交和按逻辑处理器数归一化的 CPU。190 秒测量另比较起止各 15 秒的平均工作集，覆盖资源历史轮换。脚本不会清空系统缓存或修改系统设置。
 - [窗口回归](../tests/search-window.ps1)检查首次跳过、前后切换、偏好保存、完成和重播，然后重启并在 `windows` 和 `windows~` 之间切换，验证退格、Esc 和列表刷新。耗时包含消息投递与 `PrintWindow` 观测开销。若清单没有匹配 Windows 的条目或未及时读完，测试会失败。
+- 单独运行 `-CheckShortcuts`，在 880 × 590 的中文窗口验证快速跳转中用 `Tab` 和 `Page Down` 移动后仍能输入，按 `Esc` 返回概览。脚本还会检查日历的方向键、`Page Up` 翻月和 `Home` 回到今天，最后打开新建任务表单并按 `Esc` 取消，不会提交任务。
 - `-CheckCpu` 在 880 × 590 的测试窗口切换整机与服务进程 CPU，比较暂停、切换筛选和等待新样本前后的指标区，检查返回实时、Esc 取消及再次打开排行。输出的 `CountdownProcessCpuPercent` 是倒计时内约 2.1 秒的测试进程 CPU 使用率，已按逻辑处理器数归一化。需要单处理器组、支持浅色主题的交互桌面。
 - `-CheckSettings` 在 880 × 590 的测试窗口验证强调色、列表字号、动效预览、方向键、写入失败回退、F5 重置倒计时、自动刷新、取消定时、立即刷新和引导返回。包含实际等待刷新间隔的时间。
 
@@ -131,7 +134,9 @@ cargo build --release --locked --features frame-metrics --target-dir target\metr
 .\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureInteractions -ReducedMotion -Rounds 2
 ```
 
-`-MeasureSettings` 每轮使用方向键往返六个分类，`Settings` 中记录十次切换。使用 `-MeasureInteractions` 时需要至少 880 × 580 个逻辑像素和一项可读的服务依赖。测试仅在内存中定位窗口内蓝色根节点，并在相同位置反复点击分支按钮。统计结果的 `Guide` 和 `Branches` 分别列出完成次数、中间帧数以及连续帧的间隔。
+`-MeasureSettings` 每轮先用鼠标点击，再用上下方向键往返六个设置分类，各切换 10 次。`Settings` 记录鼠标切换，启用 `-ReducedMotion` 时每次应在首帧完成。`SettingsKeys` 记录键盘切换，无论是否减少动效，每次都应在首帧完成，`IntermediateFrames` 应为 0。
+
+使用 `-MeasureInteractions` 时需要至少 880 × 580 个逻辑像素和一项可读的服务依赖。测试仅在内存中定位窗口内蓝色根节点，并在相同位置反复点击分支按钮。统计结果的 `Guide` 和 `Branches` 分别列出完成次数、中间帧数以及连续帧的间隔。
 
 ## 工程与许可
 
