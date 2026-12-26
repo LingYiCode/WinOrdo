@@ -153,7 +153,8 @@ impl Shell {
                             tour.choose(goal);
                             cx.notify();
                         }
-                    })),
+                    }))
+                    .map(reveal_on_focus),
             );
         }
         choices

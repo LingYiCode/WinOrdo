@@ -96,6 +96,12 @@ impl gpui::AssetSource for Assets {
     }
 }
 
+/// Use the same transparent root as GPUI Kit's enabled Switch. It reports
+/// bounds to enclosing scroll areas when keyboard navigation moves focus.
+pub(super) fn reveal_on_focus<T: gpui_kit::base::A11yDisabledExt>(control: T) -> T::Output {
+    control.a11y_disabled(false)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tone {
     Neutral,
@@ -550,7 +556,34 @@ pub(super) fn notice_summary(message: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::notice_summary;
+    use super::*;
+
+    #[test]
+    fn focus_reveal_keeps_buttons_enabled_without_making_the_group_a_focus_target() {
+        use gpui::{AccessibleAction, Role, accesskit::Node};
+        let button = line()
+            .id("theme")
+            .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .on_click(|_, _, _| {})
+            .map(reveal_on_focus);
+        let mut node = Node::new(gpui::Element::a11y_role(&button).unwrap());
+        gpui::Element::write_a11y_info(&button, &mut node);
+        assert_eq!(gpui::Element::id(&button), Some("theme".into()));
+        assert!(!node.is_disabled());
+        assert!(node.supports_action(AccessibleAction::Focus));
+        assert!(node.supports_action(AccessibleAction::Click));
+
+        let group = line()
+            .id("choices")
+            .role(Role::TabList)
+            .child(button)
+            .map(reveal_on_focus);
+        let mut node = Node::new(gpui::Element::a11y_role(&group).unwrap());
+        gpui::Element::write_a11y_info(&group, &mut node);
+        assert!(!node.supports_action(AccessibleAction::Focus));
+    }
 
     #[test]
     fn multiline_notices_show_only_the_first_nonempty_line() {

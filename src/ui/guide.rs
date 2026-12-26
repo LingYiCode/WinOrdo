@@ -104,20 +104,23 @@ impl Shell {
             .gap_2()
             .child(text(label, 13., self.c.text))
             .child(spacer())
-            .child(self.segments(
-                "motion-choice",
-                self.motion_labels(),
-                active,
-                cx,
-                |s, i, _, cx| {
-                    if s.choose_motion(i, cx)
-                        && !cx.reduce_motion()
-                        && let Some(tour) = s.guide.as_mut()
-                    {
-                        tour.preview();
-                    }
-                },
-            ))
+            .child(
+                self.segments(
+                    "motion-choice",
+                    self.motion_labels(),
+                    active,
+                    cx,
+                    |s, i, _, cx| {
+                        if s.choose_motion(i, cx)
+                            && !cx.reduce_motion()
+                            && let Some(tour) = s.guide.as_mut()
+                        {
+                            tour.preview();
+                        }
+                    },
+                )
+                .map(reveal_on_focus),
+            )
     }
 
     fn languages(&self, ready: bool, cx: &Cx) -> Div {
@@ -145,7 +148,8 @@ impl Shell {
                 .aria_toggled(selected.into())
                 .focusable()
                 .tab_stop(ready)
-                .flex_1(),
+                .flex_1()
+                .map(reveal_on_focus),
             );
         }
         row
@@ -179,7 +183,8 @@ impl Shell {
                 .aria_toggled((mode == self.prefs.theme).into())
                 .focusable()
                 .tab_stop(ready)
-                .flex_1(),
+                .flex_1()
+                .map(reveal_on_focus),
             );
         }
         row
