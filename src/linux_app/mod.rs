@@ -22,7 +22,11 @@ use gpui_kit::component::{
     self, Theme as KitTheme, ThemeMode, TitleBar,
     input::{InputEvent, InputState},
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use winordo::{
     linux::{self, Action, Kind, Scope, Unit},
     settings::{Accent, Language, Preferences, Theme},
@@ -90,27 +94,46 @@ fn config_dir() -> Option<PathBuf> {
         .map(|dir| dir.join("winordo"))
 }
 
-fn preferences() -> (Option<PathBuf>, Preferences) {
-    let dir = config_dir();
-    if let Some(path) = &dir
-        && path.join("config.toml").exists()
-    {
-        match Preferences::load(path) {
-            Ok(prefs) => return (dir, prefs),
-            Err(error) => eprintln!("WinOrdo: {error:#}"),
-        }
-    }
+fn system_language() -> Language {
     let chinese = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()))
         .is_some_and(|v| v.starts_with("zh"));
-    (
-        dir,
-        Preferences {
-            language: if chinese { Language::Zh } else { Language::En },
-            ..Preferences::default()
-        },
-    )
+    if chinese { Language::Zh } else { Language::En }
+}
+
+fn preferences(dir: Option<&Path>, language: Language) -> (Preferences, Option<Feedback>) {
+    let defaults = Preferences {
+        language,
+        ..Preferences::default()
+    };
+    let Some(dir) = dir else {
+        return (defaults, None);
+    };
+    // A missing file is normal on first launch. A parser diagnostic can
+    // contain the original TOML line, so pass only the failure category on.
+    match dir.join("config.toml").try_exists() {
+        Ok(false) => return (defaults, None),
+        Ok(true) => {
+            if let Ok(prefs) = Preferences::load(dir) {
+                return (prefs, None);
+            }
+        }
+        Err(_) => {}
+    }
+    (defaults, Some(Feedback::Settings(SettingsIssue::Read)))
+}
+
+fn save_preferences(dir: Option<&Path>, prefs: &Preferences, feedback: &mut Option<Feedback>) {
+    let Some(dir) = dir else {
+        *feedback = Some(Feedback::Settings(SettingsIssue::NoDirectory));
+        return;
+    };
+    if prefs.save(dir).is_err() {
+        *feedback = Some(Feedback::Settings(SettingsIssue::Write));
+    } else if matches!(feedback, Some(Feedback::Settings(_))) {
+        *feedback = None;
+    }
 }
 
 struct Change {
@@ -120,10 +143,16 @@ struct Change {
     action: Action,
 }
 
+enum SettingsIssue {
+    Read,
+    Write,
+    NoDirectory,
+}
+
 enum Feedback {
     Applied(Change),
     Failed(Change, String),
-    Settings(String),
+    Settings(SettingsIssue),
 }
 
 #[derive(Default)]
@@ -196,7 +225,8 @@ struct Desktop {
 
 impl Desktop {
     fn new(options: Options, window: &mut Window, cx: &mut Cx) -> Self {
-        let (dir, prefs) = preferences();
+        let dir = config_dir();
+        let (prefs, feedback) = preferences(dir.as_deref(), system_language());
         let search = cx.new(|cx| InputState::new(window, cx));
         search.update(cx, |input, cx| input.set_value(options.query, window, cx));
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -241,7 +271,7 @@ impl Desktop {
             detail_generation: 0,
             detail: None,
             warning: String::new(),
-            feedback: None,
+            feedback,
             updated: None,
         };
         this.theme(window, cx);
@@ -287,11 +317,7 @@ impl Desktop {
     }
 
     fn save(&mut self) {
-        if let Some(dir) = &self.dir
-            && let Err(error) = self.prefs.save(dir)
-        {
-            self.feedback = Some(Feedback::Settings(error.to_string()));
-        }
+        save_preferences(self.dir.as_deref(), &self.prefs, &mut self.feedback);
     }
 
     fn filter_rows(&mut self, cx: &mut Cx) {
@@ -506,6 +532,57 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_fallback_warns_only_on_errors_and_save_preserves_action_feedback() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!(
+            "winordo-linux-prefs-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let (defaults, feedback) = preferences(Some(&dir), Language::En);
+        assert_eq!(defaults.language, Language::En);
+        assert!(feedback.is_none());
+
+        fs::write(&path, "private_option = 'test-only-value'").unwrap();
+        let (prefs, mut feedback) = preferences(Some(&dir), Language::En);
+        assert_eq!(prefs, defaults);
+        assert!(matches!(
+            feedback,
+            Some(Feedback::Settings(SettingsIssue::Read))
+        ));
+        fs::remove_file(&path).unwrap();
+        save_preferences(Some(&dir), &prefs, &mut feedback);
+        assert!(feedback.is_none());
+        let (saved, notice) = preferences(Some(&dir), Language::Zh);
+        assert_eq!(saved, prefs);
+        assert!(notice.is_none());
+
+        save_preferences(None, &prefs, &mut feedback);
+        assert!(matches!(
+            feedback,
+            Some(Feedback::Settings(SettingsIssue::NoDirectory))
+        ));
+        save_preferences(Some(&path), &prefs, &mut feedback);
+        assert!(matches!(
+            feedback,
+            Some(Feedback::Settings(SettingsIssue::Write))
+        ));
+        save_preferences(Some(&dir), &prefs, &mut feedback);
+        assert!(feedback.is_none());
+        feedback = Some(Feedback::Applied(Change {
+            scope: Scope::User,
+            kind: Kind::Service,
+            name: "example.service".into(),
+            action: Action::Start,
+        }));
+        save_preferences(Some(&dir), &prefs, &mut feedback);
+        assert!(matches!(feedback, Some(Feedback::Applied(_))));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn example(name: &str, kind: Kind, active: &str) -> Unit {
         Unit {

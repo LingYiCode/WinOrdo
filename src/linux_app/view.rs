@@ -800,12 +800,24 @@ impl Desktop {
             Feedback::Failed(change, error) => (
                 Some(change),
                 self.t("操作失败", "Action failed"),
-                Some(error),
+                Some(error.as_str()),
             ),
-            Feedback::Settings(error) => (
+            Feedback::Settings(SettingsIssue::Read) => (
+                None,
+                self.t("无法读取 config.toml", "Could not read config.toml"),
+                Some(self.t("当前使用默认设置。", "Using default settings.")),
+            ),
+            Feedback::Settings(issue) => (
                 None,
                 self.t("无法保存偏好", "Preferences not saved"),
-                Some(error),
+                Some(if matches!(issue, SettingsIssue::NoDirectory) {
+                    self.t(
+                        "找不到配置目录。更改仅在本次运行中生效。",
+                        "No configuration directory. Changes apply only to this session.",
+                    )
+                } else {
+                    self.t("无法写入 config.toml。请检查配置目录的写入权限。", "Could not write config.toml. Check write access to the configuration directory.")
+                }),
             ),
         };
         let color = if error.is_some() { c.bad } else { c.good };
@@ -856,7 +868,7 @@ impl Desktop {
                     ),
             )
             .when_some(error, |s, error| {
-                s.child(text(error.clone(), design::CONTROL_FONT_SIZE, c.text))
+                s.child(text(error.to_owned(), design::CONTROL_FONT_SIZE, c.text))
             })
     }
 
