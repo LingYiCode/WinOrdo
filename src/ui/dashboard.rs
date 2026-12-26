@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{Hsla, PathBuilder, Stateful, canvas, point};
-use gpui_kit::component::{progress::ProgressCircle, tooltip::Tooltip};
+use gpui_kit::component::tooltip::Tooltip;
 use winordo::{analysis::Issue, usage::Measure};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,6 +16,18 @@ impl Metric {
 
     pub(super) fn is_event(self) -> bool {
         matches!(self, Self::Activity | Self::Failures)
+    }
+
+    // Prefer the latest hour when several columns have the same peak.
+    fn peak_hour(self, hours: &[analysis::ActivityHour]) -> Option<analysis::ActivityHour> {
+        if !self.is_event() {
+            return None;
+        }
+        hours
+            .iter()
+            .copied()
+            .filter(|hour| self.events(*hour) > 0)
+            .max_by_key(|hour| (self.events(*hour), hour.start))
     }
 
     fn events(self, hour: analysis::ActivityHour) -> usize {
@@ -73,10 +85,15 @@ impl Shell {
                 icon: I::Boxes,
                 color: self.c.accent,
                 page: Page::Services,
-                note: if self.en() {
-                    format!("{n} total · {} stopped", st.stopped)
+                note: if self.en() && self.compact {
+                    format!("{n} total · {} disabled", st.disabled)
+                } else if self.en() {
+                    format!(
+                        "{n} total · {} stopped · {} disabled",
+                        st.stopped, st.disabled
+                    )
                 } else {
-                    format!("共 {n} 项  ·  已停止 {}", st.stopped)
+                    format!("共 {n} · 停止 {} · 禁用 {}", st.stopped, st.disabled)
                 },
             },
             Tile {
@@ -85,7 +102,9 @@ impl Shell {
                 icon: I::CalendarClock,
                 color: self.c.good,
                 page: Page::Tasks,
-                note: if self.en() {
+                note: if known == 0 {
+                    self.t("暂无执行结果", "No known results").into()
+                } else if self.en() {
                     format!("{} of {known} succeeded", st.succeeded)
                 } else {
                     format!("上次成功 {} / {known}", st.succeeded)
@@ -95,7 +114,11 @@ impl Shell {
                 title: self.t("任务失败", "Failed tasks"),
                 count: st.failed,
                 icon: I::CircleAlert,
-                color: self.c.bad,
+                color: if st.failed > 0 {
+                    self.c.bad
+                } else {
+                    self.c.muted
+                },
                 page: Page::Tasks,
                 note: if self.en() {
                     format!("{known} known results")
@@ -150,70 +173,43 @@ impl Shell {
             ),
             _ => self.t("查看待排查项", "View review items"),
         };
-        let hint = if let Some(value) = scale {
+        let mut hint = if let Some(value) = scale {
             format!("{explanation}   {value:.1}%")
         } else {
             tile.page.label(self.en()).into()
         };
+        if i == 0 && self.en() && self.compact {
+            hint.push_str(&format!(" · {} stopped", stats.stopped));
+        }
         let hover = motion::hover(
             ("tile-hover", i),
             self.motion.hot_tile == Some(i),
             window,
             cx,
         );
-        let size = if self.compact || self.short { 45. } else { 54. };
-        let mark = line()
-            .size(px(size))
-            .relative()
-            .top(px(-1.5 * hover))
-            .flex_shrink_0()
-            .justify_center()
-            .rounded_full()
-            .when_some(scale, |el, value| {
-                el.child(
-                    ProgressCircle::new(("ratio", i))
-                        .size(px(size))
-                        .color(tile.color)
-                        .value(value)
-                        .accessibility_label(explanation)
-                        .child(
-                            strong(
-                                rate_label(value),
-                                if self.compact { 11. } else { 12. },
-                                tile.color,
-                            )
-                            .font_features(design::tabular())
-                            .whitespace_nowrap(),
-                        ),
-                )
-            })
-            .when(scale.is_none(), |el| {
-                el.bg(tile.color.alpha(0.09)).child(icon(
-                    if i == 3 { I::ScanSearch } else { tile.icon },
-                    size * 0.50,
-                    tile.color,
-                ))
-            });
-        let badge = line()
-            .size(px(25.))
-            .justify_center()
-            .bg(tile.color.alpha(0.105))
-            .rounded(px(7.))
-            .flex_shrink_0()
-            .child(icon(tile.icon, 16., tile.color));
-        self.panel()
+        let ink = if tile.count > 0 && i == 2 {
+            c.bad
+        } else {
+            c.text
+        };
+        stack()
             .id(("stat", i))
             .role(gpui::Role::Button)
-            .aria_label(format!("{} · {} · {}", tile.title, total, tile.note))
+            .aria_label(format!(
+                "{} · {} · {} · {}",
+                tile.title, total, tile.note, hint
+            ))
             .focusable()
             .tab_stop(true)
+            .rounded(px(design::RADIUS_CONTROL))
+            .border_1()
+            .border_color(gpui::transparent_black())
             .focus_visible(move |v| v.border_color(c.accent))
-            .border_color(c.line.blend(tile.color.alpha(0.60 * hover)))
             .flex_1()
-            .px(px(if self.compact { 12. } else { 16. }))
-            .py(px(if self.short { 9. } else { 13. }))
-            .gap(px(3.))
-            .bg(c.surface.blend(tile.color.alpha(hover * 0.035)))
+            .px(px(if self.compact { 10. } else { 15. }))
+            .py(px(if self.short { 4. } else { 9. }))
+            .gap(px(if self.short { 0. } else { 2. }))
+            .bg(c.surface.blend(c.hover.alpha(hover)))
             .cursor_pointer()
             .on_hover(cx.listener(move |s, on: &bool, _, cx| {
                 if *on {
@@ -227,37 +223,34 @@ impl Shell {
             .child(
                 line()
                     .gap(px(7.))
-                    .child(badge)
-                    .child(strong(tile.title, 14., c.text).flex_1().truncate())
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(-hover * 1.5))
-                            .left(px(hover * 1.5))
-                            .child(icon(
-                                I::ArrowUpRight,
-                                15.,
-                                c.subtle.blend(tile.color.alpha(hover)),
-                            )),
-                    ),
+                    .child(icon(tile.icon, 16., tile.color))
+                    .child(strong(tile.title, 13., c.text).flex_1().truncate())
+                    .child(icon(
+                        I::ArrowUpRight,
+                        14.,
+                        c.subtle.blend(c.accent.alpha(hover)),
+                    )),
             )
             .child(
                 line()
-                    .gap(px(3.))
+                    .gap_2()
                     .child(
-                        stack()
-                            .flex_1()
-                            .child(
-                                strong(total, design::STAT, c.text)
-                                    .font_features(design::tabular()),
-                            )
-                            .child(
-                                text(tile.note, design::CAPTION, c.muted)
-                                    .font_features(design::tabular())
-                                    .truncate(),
-                            ),
+                        strong(total, if self.short { 26. } else { design::STAT }, ink)
+                            .font_features(design::tabular())
+                            .truncate(),
                     )
-                    .child(mark),
+                    .when_some(scale, |row, value| {
+                        row.child(
+                            strong(rate_label(value), 13., tile.color)
+                                .font_features(design::tabular())
+                                .whitespace_nowrap(),
+                        )
+                    }),
+            )
+            .child(
+                text(tile.note, design::CAPTION, c.muted)
+                    .font_features(design::tabular())
+                    .truncate(),
             )
             .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
             .on_click(cx.listener(move |s, _, w, cx| {
@@ -293,16 +286,13 @@ impl Shell {
         } else {
             self.t("最近活动", "Recent activity")
         };
-        let mut block = self
-            .panel()
+        let mut block = stack()
             .flex_1()
-            .py_2()
-            .px(px(15.))
-            .min_h(px(235.))
+            .px(px(if self.compact { 11. } else { 16. }))
             .child(
                 line()
                     .gap_2()
-                    .h(px(38.))
+                    .h(px(if self.short { 32. } else { 38. }))
                     .child(if upcoming {
                         Page::Calendar.fluent(true, 18., c.accent)
                     } else {
@@ -310,54 +300,82 @@ impl Shell {
                     })
                     .child(strong(title, 16., c.text))
                     .child(spacer())
-                    .child(self.button(
-                        ("all", upcoming as usize),
-                        self.t("查看全部", "View all"),
-                        Some(I::ArrowUpRight),
-                        Tone::Quiet,
-                        cx,
-                        move |s, w, cx| {
-                            s.navigate(
-                                if upcoming {
-                                    Page::Calendar
-                                } else {
-                                    Page::Timeline
-                                },
-                                w,
-                                cx,
-                            )
-                        },
-                    )),
+                    .child(
+                        self.button(
+                            ("all", upcoming as usize),
+                            if upcoming {
+                                self.t("查看日历", "Calendar")
+                            } else {
+                                self.t("查看历史", "Timeline")
+                            },
+                            Some(I::ArrowUpRight),
+                            Tone::Quiet,
+                            cx,
+                            move |s, w, cx| {
+                                s.navigate(
+                                    if upcoming {
+                                        Page::Calendar
+                                    } else {
+                                        Page::Timeline
+                                    },
+                                    w,
+                                    cx,
+                                )
+                            },
+                        )
+                        .focusable()
+                        .tab_stop(true),
+                    ),
             );
         let mut count = 0;
+        let snapshot = local_time(self.data.collected_at).map(|at| at.date_naive());
+        let stamp = |at: Option<i64>, planned: bool| {
+            let day = at.and_then(local_time).map(|d| d.date_naive());
+            let format = if day != snapshot {
+                "%m-%d %H:%M"
+            } else if planned {
+                "%H:%M"
+            } else {
+                "%H:%M:%S"
+            };
+            text(
+                timestamp(at, format),
+                design::CAPTION,
+                if planned { c.accent } else { c.muted },
+            )
+            .w(px(79.))
+            .flex_shrink_0()
+            .font_features(design::tabular())
+            .whitespace_nowrap()
+        };
         if upcoming {
             for (i, &index) in self.index.upcoming.iter().enumerate() {
                 let t = &self.data.tasks[index];
                 let target = Target::Task(t.path.clone());
-                let same_day = t.next.and_then(local_time).is_some_and(|d| {
-                    d.date_naive()
-                        == local_time(self.data.collected_at)
-                            .unwrap_or_else(Local::now)
-                            .date_naive()
-                });
-                let time = timestamp(t.next, if same_day { "%H:%M" } else { "%m-%d %H:%M" });
+                let hint = format!("{} · {}", timestamp(t.next, "%Y-%m-%d %H:%M:%S"), t.path);
                 block = block.child(
                     line()
                         .id(("next", i))
-                        .gap(px(9.))
+                        .role(gpui::Role::Button)
+                        .aria_label(hint.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(move |s| s.border_color(c.accent))
+                        .gap_2()
                         .flex_1()
-                        .min_h(px(34.))
+                        .min_h(px(if self.short { 24. } else { 30. }))
                         .px_1()
                         .cursor_pointer()
                         .rounded_md()
                         .hover(move |s| s.bg(c.hover))
-                        .child(icon(I::Clock, 15., c.accent))
+                        .active(|s| s.opacity(0.82))
+                        .child(stamp(t.next, true))
+                        .child(dot(c.accent))
                         .child(text(t.name().to_owned(), 13., c.text).flex_1().truncate())
-                        .child(
-                            text(time, 13., c.accent)
-                                .flex_shrink_0()
-                                .font_features(design::tabular()),
-                        )
+                        .child(icon(I::ChevronRight, 14., c.subtle))
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                         .on_click(cx.listener(move |s, _, w, cx| s.jump(target.clone(), w, cx))),
                 );
                 count += 1;
@@ -371,21 +389,31 @@ impl Shell {
                 } else {
                     name
                 };
+                let hint = format!(
+                    "{} · {kind} · {}",
+                    timestamp(Some(e.at), "%Y-%m-%d %H:%M:%S"),
+                    e.label
+                );
                 block = block.child(
                     line()
                         .id(("event", i))
-                        .gap(px(10.))
+                        .role(gpui::Role::Button)
+                        .aria_label(hint.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(move |s| s.border_color(c.accent))
+                        .gap_2()
                         .flex_1()
-                        .min_h(px(34.))
+                        .min_h(px(if self.short { 24. } else { 30. }))
                         .px_1()
                         .cursor_pointer()
                         .rounded_md()
                         .hover(move |s| s.bg(c.hover))
-                        .child(
-                            text(timestamp(Some(e.at), "%H:%M:%S"), 12., c.muted)
-                                .font_features(design::tabular())
-                                .flex_shrink_0(),
-                        )
+                        .active(|s| s.opacity(0.82))
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        .child(stamp(Some(e.at), false))
                         .child(dot(color))
                         .child(text(name.to_owned(), 13., c.text).flex_1().truncate())
                         .child(text(kind, 12., color).flex_shrink_0())
@@ -398,6 +426,20 @@ impl Shell {
             block = block.child(self.empty(self.t("暂无记录", "No records available")));
         }
         block
+    }
+
+    fn open_hour(
+        &mut self,
+        hour: analysis::ActivityHour,
+        failures: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.navigate(Page::Timeline, w, cx);
+        self.filter.hour = Some(hour);
+        self.filter.state = usize::from(failures);
+        self.rebuild(true);
+        cx.notify();
     }
 
     fn trend(&self, window: &mut Window, cx: &mut Cx) -> Div {
@@ -465,11 +507,7 @@ impl Shell {
                         .when(visible > 0, |el| {
                             el.cursor_pointer()
                                 .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.navigate(Page::Timeline, w, cx);
-                                    s.filter.hour = Some(hour);
-                                    s.filter.state = usize::from(failures);
-                                    s.rebuild(true);
-                                    cx.notify();
+                                    s.open_hour(hour, failures, w, cx);
                                 }))
                         }),
                 );
@@ -546,11 +584,15 @@ impl Shell {
         let top = line()
             .w_full()
             .gap(px(9.))
-            .child(icon(I::ChartNoAxesCombined, 18., color))
+            .when(!self.compact, |v| {
+                v.child(icon(I::ChartNoAxesCombined, 18., color))
+            })
             .child(
                 strong(
                     if failures {
                         self.t("失败记录", "Failed events")
+                    } else if active && self.compact {
+                        self.t("活动", "Activity")
                     } else if active {
                         self.t("后台活动", "Background activity")
                     } else if mem {
@@ -575,7 +617,36 @@ impl Shell {
                 } else {
                     format!("失败 {n}")
                 };
-                el.child(pill(caption, if n == 0 { c.muted } else { c.bad }))
+                el.child(
+                    text(caption, 13., if n == 0 { c.muted } else { c.bad })
+                        .font_features(design::tabular())
+                        .whitespace_nowrap(),
+                )
+            })
+            .when_some(metric.peak_hour(&hours), |el, hour| {
+                let stamp = timestamp(Some(hour.start), "%H:%M");
+                let date = timestamp(Some(hour.start), "%Y-%m-%d %H:%M");
+                let total = metric.events(hour);
+                let hint = if self.en() {
+                    format!("Open {date} · {total} records")
+                } else {
+                    format!("查看 {date} 时段 · {total} 条记录")
+                };
+                el.child(
+                    self.button(
+                        "hour-peak",
+                        format!("{}  {stamp}", self.t("峰值", "Peak")),
+                        (!self.compact).then_some(I::FileClock),
+                        Tone::Selected,
+                        cx,
+                        move |s, w, cx| s.open_hour(hour, failures, w, cx),
+                    )
+                    .h(px(26.))
+                    .focusable()
+                    .tab_stop(true)
+                    .aria_label(hint.clone())
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                )
             })
             .when_some(peak.filter(|_| !need_samples), |el, (_, frame)| {
                 let label = if mem {
@@ -599,7 +670,9 @@ impl Shell {
                         cx,
                         move |s, w, cx| s.review_sample(frame.clone(), measure, w, cx),
                     )
-                    .h(px(25.)),
+                    .h(px(26.))
+                    .focusable()
+                    .tab_stop(true),
                 )
             })
             .when(
@@ -608,19 +681,6 @@ impl Shell {
                     el.child(
                         text(
                             self.t("点选时刻，拖选区间", "Click a point or drag a range"),
-                            12.,
-                            c.subtle,
-                        )
-                        .truncate(),
-                    )
-                },
-            )
-            .when(
-                active && !self.compact && !no_events && hover.is_some(),
-                |el| {
-                    el.child(
-                        text(
-                            self.t("点击柱形查看该时段记录", "Select a bar to view its events"),
                             12.,
                             c.subtle,
                         )
@@ -759,42 +819,45 @@ impl Shell {
             },
         )
         .size_full();
-        let mut content = stack().flex_1().gap(px(5.)).child(
-            div()
-                .w_full()
-                .min_h_0()
-                .flex_1()
-                .relative()
-                .child(plot)
-                .when(!need_samples && !no_events, |el| el.child(hits))
-                .when(need_samples || no_events, |el| {
-                    el.child(
-                        line().absolute().inset_0().justify_center().child(
-                            text(
-                                if no_events && failures {
-                                    self.t(
-                                        "当前记录中没有失败事件",
-                                        "No failures in the available records",
-                                    )
-                                } else if no_events {
-                                    self.t(
-                                        "此时段内没有可用记录",
-                                        "No records available for these hours",
-                                    )
-                                } else {
-                                    self.t("正在采集资源用量…", "Collecting usage samples…")
-                                },
-                                13.,
-                                c.muted,
-                            )
-                            .rounded_md()
-                            .bg(c.surface)
-                            .px_3()
-                            .py_1(),
-                        ),
-                    )
-                }),
-        );
+        let mut content = stack()
+            .flex_1()
+            .gap(px(if self.short { 2. } else { 5. }))
+            .child(
+                div()
+                    .w_full()
+                    .min_h_0()
+                    .flex_1()
+                    .relative()
+                    .child(plot)
+                    .when(!need_samples && !no_events, |el| el.child(hits))
+                    .when(need_samples || no_events, |el| {
+                        el.child(
+                            line().absolute().inset_0().justify_center().child(
+                                text(
+                                    if no_events && failures {
+                                        self.t(
+                                            "当前记录中没有失败事件",
+                                            "No failures in the available records",
+                                        )
+                                    } else if no_events {
+                                        self.t(
+                                            "此时段内没有可用记录",
+                                            "No records available for these hours",
+                                        )
+                                    } else {
+                                        self.t("正在采集资源用量…", "Collecting usage samples…")
+                                    },
+                                    13.,
+                                    c.muted,
+                                )
+                                .rounded_md()
+                                .bg(c.surface)
+                                .px_3()
+                                .py_1(),
+                            ),
+                        )
+                    }),
+            );
         // Each event label shares a column with its bar, including the last
         // partial day. Sample labels instead mark the endpoints of the curve.
         let tick = |label| text(label, design::CAPTION, c.subtle).font_features(design::tabular());
@@ -817,10 +880,10 @@ impl Shell {
         });
         self.panel()
             .px(px(18.))
-            .py(px(12.))
+            .py(px(if self.short { 5. } else { 12. }))
             .flex_1()
-            .min_h(px(if self.short { 146. } else { 188. }))
-            .gap(px(13.))
+            .min_h(px(if self.short { 127. } else { 164. }))
+            .gap(px(if self.short { 4. } else { 11. }))
             .child(top)
             .child(
                 line()
@@ -846,8 +909,18 @@ impl Shell {
     }
 
     pub(super) fn dashboard(&self, window: &mut Window, cx: &mut Cx) -> Div {
-        let mut tiles = line().items_stretch().w_full().flex_shrink_0().gap(px(12.));
+        let rule = || div().w(px(1.)).my_2().bg(self.c.line).flex_shrink_0();
+        let mut tiles = self
+            .panel()
+            .flex_row()
+            .items_stretch()
+            .w_full()
+            .flex_shrink_0()
+            .p_1();
         for (i, tile) in self.tiles().into_iter().enumerate() {
+            if i > 0 {
+                tiles = tiles.child(rule());
+            }
             tiles = tiles.child(self.tile(i, tile, window, cx));
         }
         stack().flex_1().child(
@@ -855,16 +928,18 @@ impl Shell {
                 .id("dashboard")
                 .flex_1()
                 .overflow_y_scrollbar()
-                .gap(px(14.))
+                .gap(px(if self.short { 8. } else { 12. }))
                 .child(tiles)
                 .child(self.trend(window, cx))
                 .child(
-                    line()
+                    self.panel()
+                        .flex_row()
                         .items_stretch()
                         .flex_1()
-                        .gap(px(14.))
-                        .min_h(px(235.))
+                        .py(px(if self.short { 3. } else { 7. }))
+                        .min_h(px(if self.short { 160. } else { 204. }))
                         .child(self.recent(false, cx))
+                        .child(rule())
                         .child(self.recent(true, cx)),
                 ),
         )
@@ -888,12 +963,14 @@ impl Shell {
                 el.child(Skeleton::new().size_full().rounded(px(5.)))
             }
         };
-        let cards = line()
+        let cards = self
+            .panel()
+            .flex_row()
             .gap_3()
             .w_full()
             .flex_shrink_0()
             .children((0..4).map(|i| {
-                self.panel()
+                stack()
                     .id(("pending-info", i as usize))
                     .flex_1()
                     .p_4()
@@ -910,13 +987,15 @@ impl Shell {
             .gap_4()
             .child(ghost(0.17, 15.))
             .child(div().flex_1().rounded(px(7.)).bg(self.c.bg));
-        let blocks = line()
+        let blocks = self
+            .panel()
+            .flex_row()
             .gap_3()
             .items_stretch()
             .w_full()
             .flex_1()
             .children((0..2).map(|i| {
-                self.panel()
+                stack()
                     .id(("pending-recent", i as usize))
                     .p_4()
                     .flex_1()
@@ -965,6 +1044,38 @@ mod tests {
         assert!(Metric::Failures.is_event());
         assert!(!Metric::Cpu.is_event());
         assert!(!Metric::Memory.is_event());
+    }
+
+    #[test]
+    fn peak_shortcut_uses_the_latest_matching_nonempty_hour() {
+        let hours = [
+            analysis::ActivityHour {
+                start: 0,
+                total: 25,
+                failed: 2,
+            },
+            analysis::ActivityHour {
+                start: 3600,
+                total: 7,
+                failed: 4,
+            },
+            analysis::ActivityHour {
+                start: 7200,
+                total: 25,
+                failed: 1,
+            },
+        ];
+        assert_eq!(Metric::Activity.peak_hour(&hours), Some(hours[2]));
+        assert_eq!(Metric::Failures.peak_hour(&hours), Some(hours[1]));
+        assert_eq!(Metric::Cpu.peak_hour(&hours), None);
+        assert_eq!(Metric::Activity.peak_hour(&[]), None);
+        assert_eq!(
+            Metric::Failures.peak_hour(&[analysis::ActivityHour {
+                total: 8,
+                ..Default::default()
+            }]),
+            None
+        );
     }
 
     #[test]
