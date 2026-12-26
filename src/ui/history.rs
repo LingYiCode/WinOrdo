@@ -65,6 +65,15 @@ impl Pager {
     }
 }
 
+// Match Snapshot::service and Snapshot::task without copying XML during render.
+fn has_snapshot_source(data: &Inventory) -> bool {
+    data.services.iter().any(|s| s.startup.is_some())
+        || data
+            .tasks
+            .iter()
+            .any(|t| t.enabled.is_some() && t.xml.is_some())
+}
+
 impl Shell {
     pub(super) fn leave_history(&mut self) {
         self.history.previous.clear();
@@ -276,9 +285,37 @@ impl Shell {
         }
     }
 
+    fn history_ready(&self) -> bool {
+        self.page == Page::History && !self.busy && !self.history.reading && self.dialog.is_none()
+    }
+
+    fn snapshot_button(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        icon: Option<I>,
+        tone: Tone,
+        cx: &Cx,
+        click: impl Fn(&mut Self, &mut Window, &mut Cx) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let ready = self.history_ready();
+        self.button(id, label, icon, tone, cx, move |s, w, cx| {
+            if ready && s.history_ready() {
+                // These actions can replace their own controls or open a preview.
+                s.focus.focus(w, cx);
+                click(s, w, cx);
+            }
+        })
+        .when(ready, |button| button.focusable().tab_stop(true))
+        .when(!ready, |button| button.opacity(0.4).cursor_default())
+        .when(tone == Tone::Primary, |button| {
+            button.focus_visible(|style| style.border_color(self.c.text))
+        })
+    }
+
     pub(super) fn history_tools(&self, cx: &Cx) -> Vec<AnyElement> {
         let mut tools = vec![
-            self.button(
+            self.snapshot_button(
                 "import",
                 self.t("导入", "Import"),
                 Some(I::Upload),
@@ -288,9 +325,9 @@ impl Shell {
             )
             .into_any_element(),
         ];
-        if self.data.collected_at > 0 {
+        if self.data.collected_at > 0 && has_snapshot_source(&self.data) {
             tools.push(
-                self.button(
+                self.snapshot_button(
                     "save-all",
                     self.t("快照全部可读配置", "Snapshot readable items"),
                     Some(I::Archive),
@@ -312,7 +349,7 @@ impl Shell {
         let c = self.c;
         let links = line()
             .gap_3()
-            .child(self.button(
+            .child(self.snapshot_button(
                 "choose-service",
                 Page::Services.label(self.en()),
                 Some(I::Server),
@@ -320,7 +357,7 @@ impl Shell {
                 cx,
                 |s, w, cx| s.navigate(Page::Services, w, cx),
             ))
-            .child(self.button(
+            .child(self.snapshot_button(
                 "choose-task",
                 Page::Tasks.label(self.en()),
                 Some(I::CalendarClock),
@@ -431,8 +468,9 @@ impl Shell {
         cx: &Cx,
         navigate: impl Fn(&mut Self, &mut Cx) + 'static,
     ) -> gpui::Stateful<Div> {
+        let enabled = enabled && self.history_ready();
         self.button(id, label, Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
-            if enabled {
+            if enabled && s.history_ready() {
                 navigate(s, cx);
                 s.focus.focus(w, cx);
             }
@@ -498,30 +536,22 @@ impl Shell {
     fn history_actions(&self, cx: &Cx) -> Div {
         line()
             .gap_2()
-            .child(
-                self.button(
-                    "restore",
-                    self.t("预览恢复", "Review restore"),
-                    Some(I::Undo2),
-                    Tone::Primary,
-                    cx,
-                    |s, _, _| s.restore(),
-                )
-                .focusable()
-                .tab_stop(true),
-            )
-            .child(
-                self.button(
-                    "export",
-                    self.t("导出", "Export"),
-                    Some(I::Download),
-                    Tone::Neutral,
-                    cx,
-                    |s, _, cx| s.export_records(cx),
-                )
-                .focusable()
-                .tab_stop(true),
-            )
+            .child(self.snapshot_button(
+                "restore",
+                self.t("预览恢复", "Review restore"),
+                Some(I::Undo2),
+                Tone::Primary,
+                cx,
+                |s, _, _| s.restore(),
+            ))
+            .child(self.snapshot_button(
+                "export",
+                self.t("导出", "Export"),
+                Some(I::Download),
+                Tone::Neutral,
+                cx,
+                |s, _, cx| s.export_records(cx),
+            ))
     }
 
     fn snapshot_value(&self, label: &'static str, value: &Config) -> Div {
@@ -558,7 +588,7 @@ impl Shell {
             .gap(px(10.))
             .flex_shrink_0();
         let clear = || {
-            self.button(
+            self.snapshot_button(
                 "clear-records",
                 self.t("清空选择", "Clear"),
                 None,
@@ -567,8 +597,6 @@ impl Shell {
                 |s, _, _| s.history_checked.clear(),
             )
             .h(px(26.))
-            .focusable()
-            .tab_stop(true)
         };
         if chosen.len() > 1 {
             return block
@@ -647,7 +675,7 @@ impl Shell {
                 .map(|r| r.id)
                 .collect::<BTreeSet<_>>();
             if group.len() > 1 {
-                block = block.child(self.button(
+                block = block.child(self.snapshot_button(
                     "batch",
                     format!(
                         "{}  ·  {}",
@@ -709,18 +737,14 @@ impl Shell {
         }
         if let Config::Task { xml, .. } = &h.before.config {
             let xml = xml.clone();
-            block = block.child(
-                self.button(
-                    "saved-xml",
-                    self.t("查看快照 XML", "View saved XML"),
-                    Some(I::FileCode),
-                    Tone::Quiet,
-                    cx,
-                    move |s, _, _| s.dialog = Some(Dialog::Info("XML".into(), xml.clone())),
-                )
-                .focusable()
-                .tab_stop(true),
-            );
+            block = block.child(self.snapshot_button(
+                "saved-xml",
+                self.t("查看快照 XML", "View saved XML"),
+                Some(I::FileCode),
+                Tone::Quiet,
+                cx,
+                move |s, _, _| s.dialog = Some(Dialog::Info("XML".into(), xml.clone())),
+            ));
         }
         block
     }
@@ -729,6 +753,22 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_all_requires_a_readable_service_or_a_complete_task() {
+        let mut data = Inventory::default();
+        data.services.push(Service::default());
+        data.tasks.push(Task::default());
+        assert!(!has_snapshot_source(&data));
+        data.tasks[0].enabled = Some(false);
+        assert!(!has_snapshot_source(&data));
+        data.tasks[0].xml = Some("<Task/>".into());
+        assert!(has_snapshot_source(&data));
+        data.tasks[0].enabled = None;
+        assert!(!has_snapshot_source(&data));
+        data.services[0].startup = Some(Startup::Disabled);
+        assert!(has_snapshot_source(&data));
+    }
 
     #[test]
     fn page_buttons_keep_previous_on_the_left_and_next_on_the_right() {
