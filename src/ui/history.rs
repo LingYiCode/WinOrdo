@@ -44,6 +44,13 @@ pub(super) struct Pager {
 }
 
 impl Pager {
+    pub(super) fn page_buttons_enabled(&self) -> [bool; 2] {
+        [
+            !self.reading && !self.previous.is_empty(),
+            !self.reading && self.older,
+        ]
+    }
+
     fn destination(&self, older: bool, last: Option<i64>) -> Option<Vec<i64>> {
         if self.reading {
             return None;
@@ -414,15 +421,38 @@ impl Shell {
         }
     }
 
+    // Keep both directions in place so repeated clicks can't reverse direction at an edge.
+    pub(super) fn history_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        glyph: I,
+        enabled: bool,
+        cx: &Cx,
+        navigate: impl Fn(&mut Self, &mut Cx) + 'static,
+    ) -> gpui::Stateful<Div> {
+        self.button(id, label, Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
+            if enabled {
+                navigate(s, cx);
+                s.focus.focus(w, cx);
+            }
+        })
+        .when(enabled, |el| el.focusable().tab_stop(true))
+        .when(!enabled, |el| {
+            el.opacity(0.4)
+                .cursor_default()
+                .aria_description(self.t("不可用", "Unavailable"))
+        })
+    }
+
     fn history_versions(&self, versions: Versions, cx: &Cx) -> Div {
         let c = self.c;
         let mut row = line()
-            .gap_1()
             .child(
                 text(
                     format!(
-                        "{}  {} / {}",
-                        self.t("本页版本", "Versions"),
+                        "{} {}/{}",
+                        self.t("本页版本", "Version"),
                         versions.position,
                         versions.total
                     ),
@@ -446,24 +476,21 @@ impl Shell {
                 versions.newer,
             ),
         ] {
-            if let Some(record_id) = destination {
-                row = row.child(
-                    self.button(id, label, Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
-                        if let Some(index) = s.rows.iter().position(
+            row = row.child(
+                self.history_button(id, label, glyph, destination.is_some(), cx, move |s, _| {
+                    if let Some(record_id) = destination
+                        && let Some(index) = s.rows.iter().position(
                             |row| matches!(row, Row::History(i) if s.records[*i].id == record_id),
-                        ) {
-                            s.history_id = Some(record_id);
-                            s.list_cursor = Some(index);
-                            s.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-                            s.focus.focus(w, cx);
-                        }
-                    })
-                    .h(px(26.))
-                    .focusable()
-                    .tab_stop(true)
-                    .px(px(4.)),
-                );
-            }
+                        )
+                    {
+                        s.history_id = Some(record_id);
+                        s.list_cursor = Some(index);
+                        s.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                    }
+                })
+                .h(px(26.))
+                .px(px(4.)),
+            );
         }
         row
     }
@@ -704,6 +731,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn page_buttons_keep_previous_on_the_left_and_next_on_the_right() {
+        let mut pager = Pager {
+            older: true,
+            ..Pager::default()
+        };
+        assert_eq!(pager.page_buttons_enabled(), [false, true]);
+        pager.previous.push(400);
+        assert_eq!(pager.page_buttons_enabled(), [true, true]);
+        pager.reading = true;
+        assert_eq!(pager.page_buttons_enabled(), [false, false]);
+        pager.reading = false;
+        pager.older = false;
+        assert_eq!(pager.page_buttons_enabled(), [true, false]);
+    }
+
+    #[test]
     fn pager_keeps_the_visible_cursor_until_the_next_read_succeeds() {
         let mut pager = Pager {
             previous: vec![400],
@@ -765,6 +808,9 @@ mod tests {
         let only = visible_versions(&rows, &records, &records[2]);
         assert_eq!(only.total, 1);
         assert_eq!((only.older, only.newer), (None, None));
-        assert_eq!(visible_versions(&rows, &records, &records[0]).newer, None);
+        let newest = visible_versions(&rows, &records, &records[0]);
+        let oldest = visible_versions(&rows, &records, &records[5]);
+        assert_eq!((newest.older, newest.newer), (Some(5), None));
+        assert_eq!((oldest.older, oldest.newer), (None, Some(3)));
     }
 }

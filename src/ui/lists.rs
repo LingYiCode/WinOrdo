@@ -732,29 +732,30 @@ impl Shell {
             );
         }
         if self.page == Page::History {
+            let [previous, next] = self.history.page_buttons_enabled();
+            row = row.child(
+                line()
+                    .flex_shrink_0()
+                    .gap(px(design::BUTTON_GAP))
+                    .child(self.history_button(
+                        "newer",
+                        self.t("上一页", "Previous page"),
+                        I::ChevronLeft,
+                        previous,
+                        cx,
+                        |s, cx| s.move_history(false, cx),
+                    ))
+                    .child(self.history_button(
+                        "older",
+                        self.t("下一页", "Next page"),
+                        I::ChevronRight,
+                        next,
+                        cx,
+                        |s, cx| s.move_history(true, cx),
+                    )),
+            );
             if self.history.reading {
                 row = row.child(text(self.t("读取中…", "Loading…"), 12., c.muted));
-            } else {
-                if !self.history.previous.is_empty() {
-                    row = row.child(self.button(
-                        "newer",
-                        self.t("上一页", "Newer"),
-                        Some(I::ChevronLeft),
-                        Tone::Quiet,
-                        cx,
-                        |s, _, cx| s.move_history(false, cx),
-                    ));
-                }
-                if self.history.older {
-                    row = row.child(self.button(
-                        "older",
-                        self.t("下一页", "Older"),
-                        Some(I::ChevronRight),
-                        Tone::Quiet,
-                        cx,
-                        |s, _, cx| s.move_history(true, cx),
-                    ));
-                }
             }
         }
         let visible = self.rows.len();
