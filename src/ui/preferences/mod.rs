@@ -12,6 +12,15 @@ mod schedule;
 pub(super) use about::ReleaseCheck;
 pub(super) use schedule::AutoRefresh;
 
+fn read_button(button: gpui::Stateful<Div>, disabled: bool) -> impl IntoElement {
+    use gpui_kit::base::A11yDisabledExt;
+    button
+        .role(Role::Button)
+        .focusable()
+        .tab_stop(!disabled)
+        .a11y_disabled(disabled)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Section {
     #[default]
@@ -430,6 +439,21 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_buttons_report_disabled_only_while_unavailable() {
+        use gpui::{Element, accesskit::Node};
+        for disabled in [true, false] {
+            let button =
+                read_button(line().id("read").aria_label("Refresh"), disabled).into_element();
+            let mut node = Node::new(button.a11y_role().unwrap());
+            button.write_a11y_info(&mut node);
+            assert_eq!(node.role(), Role::Button);
+            assert_eq!(node.label(), Some("Refresh"));
+            assert_eq!(node.is_disabled(), disabled);
+        }
+    }
+
     #[test]
     fn settings_navigation_stops_at_either_end_and_keeps_the_previous_direction() {
         let mut panel = Panel::default();

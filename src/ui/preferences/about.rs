@@ -273,13 +273,10 @@ impl Shell {
                 cx,
                 |s, _, cx| s.check_release(true, cx),
             )
-            .role(Role::Button)
             .aria_label(action)
-            .focusable()
-            .tab_stop(!checking)
             .focus_visible(move |v| v.border_color(c.text))
             .when(checking, |v| v.opacity(0.58).cursor_default())
-            .map(reveal_on_focus);
+            .map(|button| read_button(button, checking));
         let summary = line()
             .gap_3()
             .child(

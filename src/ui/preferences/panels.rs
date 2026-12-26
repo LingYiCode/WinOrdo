@@ -522,14 +522,11 @@ impl Shell {
                 cx,
                 |s, _, cx| s.refresh(cx),
             )
-            .role(Role::Button)
             .aria_label(action)
-            .focusable()
-            .tab_stop(!disabled)
             .focus_visible(move |v| v.border_color(c.text))
             .w(px(if self.en() { 135. } else { 112. }))
             .when(disabled, |v| v.opacity(0.62).cursor_default())
-            .map(reveal_on_focus);
+            .map(|button| read_button(button, disabled));
         let progress = period.map_or(0., |p| 1. - left as f32 / p.seconds as f32);
         // Ease only the short step at a second boundary. A new interval
         // starts at zero immediately, with no backwards sweep or idle loop.
