@@ -526,6 +526,9 @@ public static class WinOrdoSearchTest {
         if (Region(child,155,263,14,12,true)!=1) throw new Exception("Cannot scroll away from About.");
         Tabs(child,15);
         focus(40,252,125,"About after manual scrolling");
+        // Sample the right focus edge clear of the scrollbar, even while it fades.
+        if (Region(child,184,259,7,20,countBlue:true)<20*dpi*0.75)
+            throw new Exception("Settings scrollbar overlaps the About focus border.");
 
         Click(child,area.W-(int)(92*dpi),(int)(235*dpi)); // Local release notes
         Func<long> title = () => Region(child,145,47,148,24);

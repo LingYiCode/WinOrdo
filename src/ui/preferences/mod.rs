@@ -308,22 +308,34 @@ impl Shell {
                     .map(reveal_on_focus),
             );
         }
+        let inset = px(10.);
+        let scroll = self.preferences.categories.clone();
+        let scrollable = scroll.max_offset().y > px(0.);
         let categories = stack()
             .relative()
             .flex_1()
+            // The scrollbar overlays this wrapper. Borrow the panel inset
+            // and reserve its full track outside the category buttons.
+            .when(scrollable, |el| el.mr(-inset).pr(px(16.)))
             .child(
                 nav.id("settings-categories")
                     .role(Role::TabList)
                     .aria_label(self.t("设置分类", "Settings menu"))
                     .overflow_y_scroll()
-                    .track_scroll(&self.preferences.categories),
+                    .track_scroll(&scroll),
             )
-            .vertical_scrollbar(&self.preferences.categories);
+            .vertical_scrollbar(&scroll)
+            .on_children_prepainted(move |_, window, _| {
+                // The current layout updates the handle after we chose the inset.
+                if (scroll.max_offset().y > px(0.)) != scrollable {
+                    window.request_animation_frame();
+                }
+            });
         let replay = self.t("首次使用引导", "Welcome tour");
         self.panel()
             .flex_shrink_0()
             .w(px(if self.compact { 190. } else { 222. }))
-            .p(px(10.))
+            .p(inset)
             .child(
                 text(self.t("设置分类", "Settings menu"), 12., c.muted)
                     .flex_shrink_0()
