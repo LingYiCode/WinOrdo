@@ -472,6 +472,24 @@ impl Shell {
         }
     }
 
+    // Keep the Tab sequence on the toolbar and empty-state actions, not on
+    // every virtualized row. List navigation stays with the page and search.
+    fn list_button(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        icon: Option<I>,
+        tone: Tone,
+        cx: &Cx,
+        click: impl Fn(&mut Self, &mut Window, &mut Cx) + 'static,
+    ) -> Stateful<Div> {
+        self.button(id, label, icon, tone, cx, click)
+            .when(!self.busy, |button| button.focusable().tab_stop(true))
+            .when(tone == Tone::Primary, |button| {
+                button.focus_visible(|style| style.border_color(self.c.text))
+            })
+    }
+
     fn filters(&self, cx: &Cx) -> Div {
         let c = self.c;
         let en = self.en();
@@ -640,16 +658,17 @@ impl Shell {
             row = row.child(control);
         }
         if let Some(pid) = self.filter.pid {
-            row = row.child(self.button(
+            row = row.child(self.list_button(
                 "clear-pid",
                 format!("PID {pid}"),
                 Some(I::Close),
                 Tone::Selected,
                 cx,
-                |s, _, _| {
+                |s, w, cx| {
                     s.filter.pid = None;
                     s.checked.clear();
                     s.rebuild(true);
+                    s.focus.focus(w, cx);
                 },
             ));
         }
@@ -659,15 +678,16 @@ impl Shell {
                 timestamp(Some(hour.start), "%m-%d %H:%M"),
                 timestamp(Some(hour.start + 3600), "%H:%M")
             );
-            row = row.child(self.button(
+            row = row.child(self.list_button(
                 "clear-hour",
                 label,
                 Some(I::Close),
                 Tone::Selected,
                 cx,
-                |s, _, _| {
+                |s, w, cx| {
                     s.filter.hour = None;
                     s.rebuild(true);
+                    s.focus.focus(w, cx);
                 },
             ));
         }
@@ -678,19 +698,20 @@ impl Shell {
                 timestamp(Some(span.end), "%H:%M:%S")
             );
             row = row
-                .child(self.button(
+                .child(self.list_button(
                     "clear-span",
                     label,
                     Some(I::Close),
                     Tone::Selected,
                     cx,
-                    |s, _, _| {
+                    |s, w, cx| {
                         s.filter.span = None;
                         s.filter.wider = false;
                         s.rebuild(true);
+                        s.focus.focus(w, cx);
                     },
                 ))
-                .child(self.button(
+                .child(self.list_button(
                     "wider-events",
                     self.t("前后各 30 秒", "Extend ±30 s"),
                     None,
@@ -700,9 +721,12 @@ impl Shell {
                         Tone::Neutral
                     },
                     cx,
-                    |s, _, _| {
+                    |s, w, cx| {
                         s.filter.wider = !s.filter.wider;
                         s.rebuild(true);
+                        if !w.last_input_was_keyboard() {
+                            s.focus.focus(w, cx);
+                        }
                     },
                 ));
         }
@@ -714,7 +738,7 @@ impl Shell {
                 self.t("清除筛选，保留搜索", "Clear filters and keep the search")
             };
             row = row.child(
-                self.button(
+                self.list_button(
                     "reset",
                     if inline { "" } else { clear },
                     Some(I::Close),
@@ -1538,7 +1562,7 @@ impl Shell {
         };
         let mut buttons = line().gap_2();
         if constrained && (!searched || n > 0) {
-            buttons = buttons.child(self.button(
+            buttons = buttons.child(self.list_button(
                 "relax-filters",
                 if searched {
                     self.t("保留搜索，清除筛选", "Keep search, clear filters")
@@ -1552,7 +1576,7 @@ impl Shell {
             ));
         }
         if searched {
-            buttons = buttons.child(self.button(
+            buttons = buttons.child(self.list_button(
                 "clear-query-only",
                 self.t("清除搜索", "Clear search"),
                 Some(I::Close),
@@ -1584,7 +1608,7 @@ impl Shell {
             .child(icon(I::Activity, 16., c.accent))
             .child(text(note, 13., c.text).truncate())
             .child(spacer())
-            .child(self.button(
+            .child(self.list_button(
                 "return-to-review",
                 self.t("返回资源表", "Back to usage"),
                 Some(I::ArrowLeft),
@@ -1732,7 +1756,7 @@ impl Shell {
                     "Drop an app icon to find its services and scheduled tasks",
                 );
                 items.push(
-                    self.button(
+                    self.list_button(
                         "check-source",
                         self.t("查应用服务", "App services"),
                         Some(I::FolderInput),
@@ -1744,7 +1768,7 @@ impl Shell {
                     .into_any_element(),
                 );
                 items.push(
-                    self.button(
+                    self.list_button(
                         "usage-link",
                         self.t("资源表", "Service usage"),
                         Some(I::ChartColumn),
@@ -1755,7 +1779,7 @@ impl Shell {
                     .into_any_element(),
                 );
                 items.push(
-                    self.button(
+                    self.list_button(
                         "trace-link",
                         self.t("闪窗排查", "Window trace"),
                         Some(I::ScanSearch),
@@ -1797,7 +1821,7 @@ impl Shell {
                     );
                 }
                 items.push(
-                    self.button(
+                    self.list_button(
                         "import-xml",
                         self.t("导入 XML", "Import XML"),
                         Some(I::Upload),
@@ -1808,7 +1832,7 @@ impl Shell {
                     .into_any_element(),
                 );
                 items.push(
-                    self.button(
+                    self.list_button(
                         "create-task",
                         self.t("新建任务", "New task"),
                         Some(I::Plus),
@@ -1816,6 +1840,7 @@ impl Shell {
                         cx,
                         |s, w, cx| s.editor(None, w, cx),
                     )
+                    .aria_keyshortcuts("Ctrl+N")
                     .into_any_element(),
                 );
             }
@@ -1823,7 +1848,7 @@ impl Shell {
             Page::Sources => {
                 if self.has_source_results() {
                     items.push(
-                        self.button(
+                        self.list_button(
                             "select-program",
                             self.t("选择其他应用", "Choose app"),
                             Some(I::FolderOpen),
@@ -1831,13 +1856,14 @@ impl Shell {
                             cx,
                             |s, w, cx| s.choose_program(w, cx),
                         )
+                        .aria_keyshortcuts("Ctrl+O")
                         .into_any_element(),
                     );
                 }
             }
             Page::Search if winordo::launch::lookup_input(&self.query).is_some() => {
                 items.push(
-                    self.button(
+                    self.list_button(
                         "search-where",
                         self.t("查应用服务", "App services"),
                         Some(I::FolderInput),
