@@ -127,10 +127,18 @@ cargo run --release --locked --example search
 - `-CheckCpu` 在 880 × 590 的测试窗口切换整机与服务进程 CPU，比较暂停、切换筛选和等待新样本前后的指标区，检查返回实时、Esc 取消及再次打开排行。输出的 `CountdownProcessCpuPercent` 是倒计时内约 2.1 秒的测试进程 CPU 使用率，已按逻辑处理器数归一化。需要单处理器组、支持浅色主题的交互桌面。
 - `-CheckSettings` 在 880 × 590 的测试窗口验证强调色、列表字号、动效预览、方向键、写入失败回退、F5 重置倒计时、自动刷新、取消定时、立即刷新和引导返回。包含实际等待刷新间隔的时间。
 
-在独立构建目录测量 GPUI 绘制和转场。编译后依次测量搜索、主页面和设置分类切换、引导翻页和依赖分支收放。测试程序只有在脚本设置 `WINORDO_FRAME_METRICS=1` 时才在临时目录生成统计文件。后台测试窗口在此模式下解除 GPUI 对非活动窗口的 30 Hz 限制，保留系统低电量及温度限制。常规发行版不包含这个测量模块。
+在独立目录构建 `main` 源码的诊断版，单独运行 `-CheckCompact` 检查小屏布局。只有启用 `frame-metrics` 且同时传入 `--no-activate --compact-test` 的测试进程会放宽窗口最小尺寸。脚本自动传入这两个参数，不改变系统缩放。常规构建和已发布的 v0.2.5 均不支持此模式。
 
 ```powershell
 cargo build --release --locked --features frame-metrics --target-dir target\metrics
+.\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -CheckCompact
+```
+
+测试固定使用 805 × 396 逻辑像素的客户区、中文、浅色和减少动效，关闭自动更新检查。脚本检查按 `End` 后“关于”分类的高亮是否可见，在“本版更新”中按 `Page Down` 翻页、`Home` 回到首段，再用 `Tab` 依次检查六个项目链接和 `F1` 引导中的主题及动效焦点。测试只比较窗口内局部像素，不打开外链。
+
+以下命令复用诊断版测量 GPUI 绘制和转场。测试程序只有在脚本设置 `WINORDO_FRAME_METRICS=1` 时才在临时目录生成统计文件。后台测试窗口在此模式下解除 GPUI 对非活动窗口的 30 Hz 限制，保留系统低电量及温度限制。
+
+```powershell
 .\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -SkipGuide -MeasureFrames -Rounds 48
 .\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureNavigation -Rounds 4
 .\tests\search-window.ps1 -Exe .\target\metrics\release\winordo.exe -MeasureNavigation -ReducedMotion -Rounds 2
