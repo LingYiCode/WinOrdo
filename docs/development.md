@@ -42,7 +42,7 @@ cargo build --release --locked
 - 在 `:root` 调整字体、行高、按钮和状态标签尺寸。调整 `--control-height` 后，底栏会为按钮和边框预留空间。快速跳转的行高和可见区域高度都跟随 `--quick-row-height`。
 - 窗口宽度低于 `--nav-icons-below` 时，导航栏隐藏未选中标签的文字。低于 `--compact-below` 时，页面采用紧凑布局。英文界面使用带 `-en` 的变量。窗口高度低于 `--short-below` 时减小页面间距。
 - 浅色和深色主题各自使用 `--tint-strength` 和 `--highlight-strength` 调整选中与高亮背景。导航标记按移动距离计算时长，范围由 `--nav-travel-min-time` 与 `--nav-travel-max-time` 决定。
-- `:root` 中的 `--badge-strength` 控制状态标签底色的不透明度。生成样式时，脚本会在两种主题和每种强调色下，把标签底色分别叠加到普通、悬停和选中行的背景上。只要标签文字与叠色后背景的对比度低于 4.5∶1，生成就会失败。
+- `:root` 中的 `--badge-strength` 控制状态标签底色的不透明度。生成样式时，脚本会在两种主题和每种强调色下，把标签底色分别叠加到普通、悬停和选中行的背景上。只要标签文字与叠色后背景的对比度低于 4.5∶1，生成就会失败。鼠标悬停在日历选中日期时，运行次数通常用 `--muted` 显示，当天有失败记录时改用 `--bad`，生成器会校验两种文字颜色与按 `--highlight-strength` 混合的底色之间的对比度均不低于 4.5∶1。
 
 [design.ts](../frontend/design.ts) 读取约定的属性，检查单位、尺寸关系、字号层级和文字对比度，计算配色并为缓动曲线生成采样点。[build.js](../frontend/build.js) 把结果写入 [generated.rs](../frontend/generated.rs)，由 [原生界面](../src/ui/design.rs) 在编译时引入。新增属性时需要在 TypeScript 中声明、校验，并在 Rust 组件中使用。
 

@@ -117,7 +117,7 @@ pub fn palette(dark: bool, choice: Accent) -> Colors {
         hover: ink(0xebeff5, 0x282e3a),
         good: ink(0x09694f, 0x5adbb4),
         warn: ink(0x8a4b05, 0xffca7c),
-        bad: ink(0xac2241, 0xff92a4),
+        bad: ink(0xac2241, 0xff96a4),
         violet: ink(0x6540ae, 0xc5abff),
         accent,
         primary,

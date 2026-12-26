@@ -170,6 +170,10 @@ function appearance(base: Palette, light: Palette, mixRatio: {
     // A hovered selected button uses accent ink on the search highlight color.
     requireContrast(accent, states.highlight, key + " on --highlight-strength");
     requireContrast(base.text, states.highlight, key);
+    // Hovering the selected calendar day keeps the run count visible.
+    for (const role of ["bad", "muted"] as const) {
+      requireContrast(base[role], states.highlight, role + " calendar count on " + key);
+    }
     // A badge is transparent. Its second layer of color must not wash out
     // the status text on a selected row or while the pointer crosses it.
     for (const role of ["muted", "subtle", "good", "bad", "warn", "violet", key] as const) {

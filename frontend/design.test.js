@@ -36,6 +36,17 @@ test("all accent choices retain readable selected text in both themes", () => {
   }
 });
 
+test("calendar run counts remain readable when hovering the selected day", () => {
+  for (const { palette, choices } of compile(css).themes) {
+    for (const { highlight } of Object.values(choices)) {
+      assert.ok(contrast(palette.bad, highlight) >= 4.5);
+      assert.ok(contrast(palette.muted, highlight) >= 4.5);
+    }
+  }
+  const previous = css.replace(/(\[data-theme="dark"\][^}]*--bad:\s*)#[\da-f]+/i, "$1#ff92a4");
+  assert.throws(() => compile(previous), /bad calendar count on lagoon/);
+});
+
 test("status labels stay legible on tinted rows in all color schemes", () => {
   const { sizes, themes } = compile(css);
   for (const { palette, choices } of themes) {
