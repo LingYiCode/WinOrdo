@@ -8,6 +8,16 @@ use std::{ops::Range, sync::Arc};
 
 const PAGE_COUNT: usize = NAV.len() + 4;
 
+gpui::actions!(quick_jump, [NextHit, PreviousHit]);
+
+pub(super) fn bind_keys(cx: &mut App) {
+    // Root handles Tab before raw key events. Override it only in this palette.
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", NextHit, Some("QuickJump")),
+        gpui::KeyBinding::new("shift-tab", PreviousHit, Some("QuickJump")),
+    ]);
+}
+
 fn suggestion(problem: Symptom, en: bool) -> (Page, &'static str) {
     let (page, zh, english) = match problem {
         Symptom::Popup => (
@@ -48,6 +58,26 @@ enum Entry {
 }
 
 impl Entry {
+    fn same_destination(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Page(a), Self::Page(b)) => a == b,
+            (Self::Setting(a), Self::Setting(b)) => a == b,
+            (Self::Service { name: a, .. }, Self::Service { name: b, .. })
+            | (Self::Task(a), Self::Task(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn action(&self, en: bool) -> &'static str {
+        let (zh, english) = match self {
+            Self::Page(_) => ("打开页面", "Open page"),
+            Self::Setting(_) => ("打开设置", "Open setting"),
+            Self::Service { .. } => ("查看服务", "Show service"),
+            Self::Task(_) => ("查看任务", "Show task"),
+        };
+        if en { english } else { zh }
+    }
+
     fn labels(&self, en: bool) -> (&str, &str) {
         match self {
             Self::Page(p) => (p.label(en), p.label(!en)),
@@ -101,6 +131,7 @@ pub(super) struct Palette {
     loading: bool,
     hits: Vec<Hit>,
     cursor: usize,
+    moved: bool,
     scroll: UniformListScrollHandle,
     en: bool,
     c: Colors,
@@ -234,6 +265,7 @@ impl Shell {
                     })
                     .collect(),
                 cursor: 0,
+                moved: false,
                 scroll: UniformListScrollHandle::new(),
                 en,
                 c,
@@ -245,9 +277,26 @@ impl Shell {
 
 impl Palette {
     pub(super) fn reload(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
-        self.catalog = catalog;
+        let previous = std::mem::replace(&mut self.catalog, catalog);
+        let destination = self
+            .hits
+            .get(self.cursor)
+            .filter(|_| self.moved)
+            .map(|hit| &previous.0[hit.index]);
         self.loading = false;
         self.filter(cx);
+        // Receiving the inventory while the palette is open must not
+        // redirect Enter to a different item purely because its rank changed.
+        if let Some(entry) = destination
+            && let Some(index) = self
+                .hits
+                .iter()
+                .position(|hit| entry.same_destination(&self.catalog.0[hit.index]))
+        {
+            self.cursor = index;
+            self.moved = true;
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
@@ -323,6 +372,7 @@ impl Palette {
             }
         }
         self.cursor = 0;
+        self.moved = false;
         self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
         cx.notify();
     }
@@ -358,22 +408,29 @@ impl Palette {
         });
     }
 
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.cursor = move_selection(self.cursor, self.hits.len(), by);
+        self.moved = true;
+        self.scroll
+            .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
     fn key(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         match e.keystroke.key.as_str() {
             "escape" => self.finish(None, w, cx),
             "k" if e.keystroke.modifiers.control => self.finish(None, w, cx),
             "enter" => self.finish(Some(self.cursor), w, cx),
-            "down" | "up" | "tab" | "pageup" | "pagedown" => {
+            "down" | "up" | "pageup" | "pagedown" => {
+                let step =
+                    visible_rows(f32::from(w.viewport_size().height)).saturating_sub(1) as isize;
                 let by = match e.keystroke.key.as_str() {
                     "up" => -1,
-                    "tab" if e.keystroke.modifiers.shift => -1,
-                    "pageup" => -7,
-                    "pagedown" => 7,
+                    "pageup" => -step,
+                    "pagedown" => step,
                     _ => 1,
                 };
-                self.cursor = move_selection(self.cursor, self.hits.len(), by);
-                self.scroll
-                    .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+                self.move_cursor(by, cx);
             }
             _ => return,
         }
@@ -413,14 +470,24 @@ impl Palette {
         };
         line()
             .id(("jump", ix))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(title.to_owned())
+            .aria_selected(active)
             .h(px(design::QUICK_ROW_HEIGHT))
             .w_full()
             .px_3()
             .gap_3()
-            .rounded(px(8.))
+            .rounded(px(design::RADIUS_CONTROL))
             .cursor_pointer()
             .when(active, |el| el.bg(c.tint))
-            .when(!active, |el| el.hover(move |s| s.bg(c.hover)))
+            .on_mouse_move(cx.listener(move |s, _, _, cx| {
+                if s.cursor != ix && ix < s.hits.len() {
+                    s.cursor = ix;
+                    s.moved = true;
+                    cx.notify();
+                }
+            }))
+            .active(|el| el.opacity(0.85))
             .child(page.fluent(active, 19., if active { c.accent } else { c.muted }))
             .child(
                 stack()
@@ -452,6 +519,11 @@ impl Palette {
     }
 }
 
+// Keep a whole number of results on screen and one row of overlap when paging.
+fn visible_rows(height: f32) -> usize {
+    ((height * 0.58 / design::QUICK_ROW_HEIGHT).floor() as usize).clamp(2, 9)
+}
+
 impl Render for Palette {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.c;
@@ -462,8 +534,13 @@ impl Render for Palette {
             (true, false) => "No matches. Try a shorter name.",
             (false, false) => "没有匹配项，试试更短的名称。",
         };
-        let height = (self.hits.len().clamp(2, 9) as f32 * design::QUICK_ROW_HEIGHT)
-            .min(f32::from(w.viewport_size().height) * 0.58);
+        let rows = visible_rows(w.viewport_size().height.into());
+        let height = self.hits.len().clamp(2, rows) as f32 * design::QUICK_ROW_HEIGHT;
+        let current = self
+            .hits
+            .get(self.cursor)
+            .map(|hit| &self.catalog.0[hit.index]);
+        let close = if self.en { "Close" } else { "关闭" };
         let input = line()
             .h(px(59.))
             .gap_2()
@@ -472,7 +549,22 @@ impl Render for Palette {
             .border_color(c.line)
             .child(icon(I::Search, 19., c.accent))
             .child(Input::new(&self.input).appearance(false).cleanable(true))
-            .child(Kbd::label("Esc"));
+            .child(
+                line()
+                    .id("close-jump")
+                    .role(gpui::Role::Button)
+                    .aria_label(close)
+                    .aria_keyshortcuts("Esc")
+                    .p_1()
+                    .rounded(px(design::RADIUS_CONTROL))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(c.hover))
+                    .child(Kbd::label("Esc"))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.finish(None, w, cx)
+                    })),
+            );
         let panel = stack()
             .id("jump-card")
             .w(px(575.))
@@ -480,13 +572,20 @@ impl Render for Palette {
             .bg(c.surface)
             .border_1()
             .border_color(c.line)
-            .rounded(px(15.))
+            .rounded(px(design::RADIUS_PANEL + 4.))
             .shadow_xl()
             .overflow_hidden()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(input)
             .child(
                 stack()
+                    .id("jump-list")
+                    .role(gpui::Role::ListBox)
+                    .aria_label(if self.en {
+                        "Quick jump"
+                    } else {
+                        "快速跳转"
+                    })
                     .m_2()
                     .h(px(height))
                     .relative()
@@ -521,32 +620,47 @@ impl Render for Palette {
                     .border_t_1()
                     .border_color(c.line)
                     .bg(c.bg)
-                    .child(Kbd::label("↑ ↓"))
-                    .child(text(if self.en { "Select" } else { "选择" }, 12., c.muted))
-                    .child(Kbd::label("Enter"))
-                    .child(text(if self.en { "Open" } else { "打开" }, 12., c.muted))
-                    .child(spacer())
-                    .child(text(
-                        if self.en {
-                            "Quick jump"
-                        } else {
-                            "快速跳转"
-                        },
-                        12.,
-                        c.subtle,
-                    )),
+                    .when_some(current, |el, entry| {
+                        el.child(Kbd::label("↑ ↓"))
+                            .child(text(if self.en { "Select" } else { "选择" }, 12., c.muted))
+                            .child(
+                                text(
+                                    format!("{} / {}", self.cursor + 1, self.hits.len()),
+                                    12.,
+                                    c.subtle,
+                                )
+                                .font_features(design::tabular()),
+                            )
+                            .child(spacer())
+                            .child(strong(entry.action(self.en), 13., c.text))
+                            .child(Kbd::label("Enter"))
+                    })
+                    .when(empty, |el| {
+                        el.child(text(
+                            if self.en {
+                                "Quick jump"
+                            } else {
+                                "快速跳转"
+                            },
+                            12.,
+                            c.muted,
+                        ))
+                    }),
             );
         stack()
             .id("jump-backdrop")
+            .key_context("QuickJump")
+            .on_action(cx.listener(|s, _: &NextHit, _, cx| s.move_cursor(1, cx)))
+            .on_action(cx.listener(|s, _: &PreviousHit, _, cx| s.move_cursor(-1, cx)))
             .absolute()
             .inset_0()
             .occlude()
             .items_center()
             .pt(px((f32::from(w.viewport_size().height) * 0.13).min(105.)))
-            .bg(gpui::rgba(0x08162c57))
+            .bg(gpui::rgba(0x0b12205c))
             .on_click(cx.listener(|this, _, w, cx| this.finish(None, w, cx)))
             .capture_key_down(cx.listener(Self::key))
-            .child(motion::reveal("jump-in", panel, -13.))
+            .child(motion::reveal("jump-in", panel, -6.))
     }
 }
 
@@ -554,6 +668,28 @@ impl Render for Palette {
 mod tests {
     use super::*;
     use preferences::Section;
+
+    #[test]
+    fn reload_matches_destinations_not_display_names_or_positions() {
+        let service = |name: &str, title: &str| Entry::Service {
+            name: name.into(),
+            display: title.into(),
+        };
+        let before = service("Svc", "Example");
+        assert!(before.same_destination(&service("Svc", "Renamed")));
+        assert!(!before.same_destination(&service("Other", "Example")));
+        assert!(!before.same_destination(&Entry::Task("Svc".into())));
+        assert!(!Entry::Page(Page::Services).same_destination(&Entry::Page(Page::Hosts)));
+    }
+
+    #[test]
+    fn quick_jump_pages_fit_the_short_window() {
+        for height in [590., 660., 720., 820., 1080.] {
+            let count = visible_rows(height);
+            assert!((2..=9).contains(&count));
+            assert!(count as f32 * design::QUICK_ROW_HEIGHT <= height * 0.58);
+        }
+    }
 
     #[test]
     fn settings_can_be_found_by_control_name_without_filling_the_default_menu() {

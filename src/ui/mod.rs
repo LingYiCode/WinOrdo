@@ -75,6 +75,7 @@ pub fn run() -> Result<()> {
     let initial_inventory = read_inventory(&handle);
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
+        quick::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
