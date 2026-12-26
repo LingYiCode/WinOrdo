@@ -429,11 +429,7 @@ impl Shell {
             );
         let quick = self
             .button(
-                if self.quick.is_some() {
-                    "jump-active"
-                } else {
-                    "keyboard"
-                },
+                "quick-jump",
                 if self.wide { jump } else { "" },
                 Some(I::Zap),
                 Tone::Quiet,

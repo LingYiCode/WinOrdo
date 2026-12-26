@@ -470,6 +470,28 @@ public static class WinOrdoSearchTest {
                 Key(child,27);
                 if (heading()!=home) throw new Exception("Esc did not return to the overview.");
 
+                // On Services, Tab through Back and Search to Quick jump.
+                // Verify its top focus border before sending Enter to the test window.
+                click(121,73);
+                long services = heading();
+                Func<bool> quickFocused = () => Region(child,666,5,16,8,true)==0;
+                if (services==home || quickFocused()) throw new Exception("Expected Services with no quick jump focus.");
+                for (int i=0; i<3; i++) Key(child,9);
+                if (!quickFocused()) throw new Exception("Tab did not focus Quick jump.");
+                Action reopen = () => {
+                    Key(child,13);
+                    if (!selected(0) || selected(1)) throw new Exception("Enter did not open Quick jump.");
+                };
+                reopen();
+                Key(child,27);
+                if (heading()!=services || !quickFocused()) throw new Exception("Esc lost the Quick jump button focus.");
+                reopen();
+                click(60,122); // Backdrop over the non-interactive page heading.
+                if (heading()!=services) throw new Exception("Clicking outside did not cancel Quick jump.");
+                reopen(); // Mouse dismissal hides the keyboard ring, but keeps the opener focused.
+                Key(child,13); // Select the first page, Overview, without restoring the opener.
+                if (heading()!=home || quickFocused()) throw new Exception("Selecting a result did not transfer focus to Overview.");
+
                 click(255,73); // Calendar, month view
                 Func<long> date = () => Region(child,611,161,90,20);
                 long today = date();
@@ -784,7 +806,7 @@ try {
         throw 'Navigation unexpectedly created a history database.'
     }
     if ($CheckShortcuts) {
-        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true }
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {

@@ -1,6 +1,6 @@
 //! An isolated, read-only navigator. It never sends commands to the OS.
 use super::*;
-use gpui::{Context, WeakEntity, uniform_list};
+use gpui::{Context, WeakEntity, WeakFocusHandle, uniform_list};
 use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar};
 use winordo::interaction::{QuickSearch, Symptom, move_selection};
 
@@ -125,6 +125,7 @@ struct Hit {
 
 pub(super) struct Palette {
     parent: WeakEntity<Shell>,
+    return_focus: Option<WeakFocusHandle>,
     input: Entity<InputState>,
     search: QuickSearch,
     catalog: Catalog,
@@ -232,6 +233,7 @@ impl Shell {
         let catalog = self.index.catalog.clone();
         let loading = self.loading;
         let parent = cx.weak_entity();
+        let return_focus = w.focused(cx).map(|h| h.downgrade());
         self.quick = Some(cx.new(move |cx: &mut Context<Palette>| {
             let input = cx.new(|cx| InputState::new(w, cx));
             input.update(cx, |input, cx| {
@@ -254,6 +256,7 @@ impl Shell {
             .detach();
             Palette {
                 parent,
+                return_focus,
                 input,
                 search: QuickSearch::default(),
                 catalog,
@@ -384,9 +387,29 @@ impl Palette {
         if ix.is_some() && destination.is_none() {
             return;
         }
+        let palette = cx.entity_id();
         let _ = self.parent.update(cx, |shell, cx| {
+            if shell
+                .quick
+                .as_ref()
+                .is_none_or(|q| q.entity_id() != palette)
+            {
+                return;
+            }
             shell.quick = None;
-            shell.focus.focus(w, cx);
+            // Only cancellation returns to the opener. Refreshing the inventory
+            // while the palette was open may have removed that control.
+            let opener = self
+                .return_focus
+                .as_ref()
+                .filter(|_| destination.is_none())
+                .and_then(WeakFocusHandle::upgrade)
+                .filter(|h| {
+                    h.is_rendered(w)
+                        && shell.focus.contains(h, w)
+                        && !shell.dialog_focus.contains(h, w)
+                });
+            opener.as_ref().unwrap_or(&shell.focus).focus(w, cx);
             match destination {
                 Some(Entry::Page(_)) if let Some(problem) = selected.and_then(|h| h.problem) => {
                     shell.investigate(problem, w, cx)
