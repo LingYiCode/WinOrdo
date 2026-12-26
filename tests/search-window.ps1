@@ -497,6 +497,15 @@ public static class WinOrdoSearchTest {
             if (Region(child,x,y-4,w,8,countBlue:true)<w*dpi*0.6)
                 throw new Exception("Focus outside the compact viewport: " + name);
         };
+        // The chart's peak shortcut depends on event counts. Tab only, and
+        // distinguish Timeline's focus border from blue bars by its white inset.
+        Click(child,(int)(43*dpi),(int)(74*dpi)); // Overview
+        Tabs(child,18);
+        Func<bool> historyVisible = () => Region(child,310,315,66,8,countBlue:true)>=66*dpi*0.6
+            && Region(child,310,324,66,2,true)==1;
+        for (int i=0; i<5 && !historyVisible(); i++) Key(child,9);
+        if (!historyVisible()) throw new Exception("Timeline focus did not scroll into the compact overview.");
+
         Click(child,area.W-(int)(40*dpi),(int)(74*dpi)); // Settings
         Key(child,35); // End
         focus(40,252,125,"About category");
@@ -927,7 +936,7 @@ try {
     }
     if ($CheckCompact) {
         if (!(Test-Path -LiteralPath (Join-Path $data 'frame-metrics.json'))) { throw 'Build with --features frame-metrics.' }
-        [pscustomobject]@{ AboutVisible=$true; NotesPaging=$true; ProjectLinks=6; GuideTheme=$true; GuideMotion=$true }
+        [pscustomobject]@{ OverviewVisible=$true; AboutVisible=$true; NotesPaging=$true; ProjectLinks=6; GuideTheme=$true; GuideMotion=$true }
     } elseif ($CheckShortcuts) {
         [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
