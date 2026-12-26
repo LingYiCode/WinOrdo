@@ -11,7 +11,8 @@ param(
     [switch]$CheckSettings,
     [switch]$MeasureSettings,
     [switch]$ReducedMotion,
-    [switch]$CheckShortcuts
+    [switch]$CheckShortcuts,
+    [switch]$CheckCompact
 )
 $ErrorActionPreference = 'Stop'
 if ($MeasureInteractions -and ($MeasureNavigation -or $MeasureFrames -or $SkipGuide)) {
@@ -23,8 +24,8 @@ if (($CheckSettings -or $MeasureSettings) -and ($MeasureInteractions -or $Measur
 if ($CheckCpu -and ($CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
     throw 'Run -CheckCpu separately from the other window tests.'
 }
-if ($CheckShortcuts -and ($CheckCpu -or $CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
-    throw 'Run -CheckShortcuts separately from the other window tests.'
+if (($CheckShortcuts -or $CheckCompact) -and (($CheckShortcuts -and $CheckCompact) -or $CheckCpu -or $CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
+    throw 'Run -CheckShortcuts and -CheckCompact separately from each other and the other window tests.'
 }
 Add-Type -AssemblyName System.Drawing
 if (-not ("WinOrdoSearchTest" -as [type])) {
@@ -300,7 +301,7 @@ public static class WinOrdoSearchTest {
 
     // Compare small regions in our own window. Never persist screen data
     // or return names, process identifiers or other inventory information.
-    static long Region(Process child, int x, int y, int width, int height, bool checkWhite = false) {
+    static long Region(Process child, int x, int y, int width, int height, bool checkWhite = false, bool countBlue = false) {
         var h=Window(child);
         Rect area;
         if(!GetClientRect(h,out area)) throw new Exception("Missing test window.");
@@ -314,7 +315,12 @@ public static class WinOrdoSearchTest {
             long result=0;
             for(int j=(int)(y*dpi); j<(int)((y+height)*dpi); j++)
                 for(int i=(int)(x*dpi); i<(int)((x+width)*dpi); i++) {
-                    int green=frame.GetPixel(i,j).G;
+                    var pixel=frame.GetPixel(i,j);
+                    if (countBlue) {
+                        if (pixel.B-pixel.R>100 && pixel.B-pixel.G>60) result++;
+                        continue;
+                    }
+                    int green=pixel.G;
                     if (checkWhite && green < 245) return 0;
                     result=unchecked(result*31+green);
                 }
@@ -436,6 +442,10 @@ public static class WinOrdoSearchTest {
         ExpectFile(prefs,"reduced_motion = false");
     }
 
+    static void Tabs(Process child, int count) {
+        for (int i=0; i<count; i++) Key(child,9);
+    }
+
     static void GuideKeyboard(Process child, string data) {
         string config = System.IO.Path.Combine(data,"config.toml");
         string prefs = System.IO.Path.Combine(data,"interface.toml");
@@ -448,7 +458,7 @@ public static class WinOrdoSearchTest {
         Key(child,112); // F1 replays Welcome with focus on the dialog.
         CheckStep(child,1);
         Action<int,int,int> choose = (step,tabs,key) => {
-            for (int i=0; i<tabs; i++) Key(child,9);
+            Tabs(child,tabs);
             CheckStep(child,step); // Never activate a control outside the expected guide page.
             Key(child,key);
         };
@@ -468,8 +478,56 @@ public static class WinOrdoSearchTest {
         if (StepScore(child,2)>=80) throw new Exception("Esc did not dismiss the replayed tour.");
     }
 
-    public static void CheckShortcuts(string path) {
-        var start = new ProcessStartInfo(path,"--no-activate");
+    static void CheckCompact(Process child, IntPtr h, double dpi) {
+        int width=(int)(805*dpi), height=(int)(396*dpi);
+        Rect area;
+        // Compensate once for the difference between outer and client dimensions.
+        Action<int,int> resize = (w,hgt) => {
+            if (!SetWindowPos(h,(IntPtr)1,0,0,w,hgt,0x12)) throw new Exception("Cannot resize test window.");
+            Thread.Sleep(450);
+        };
+        resize(width,height);
+        if (!GetClientRect(h,out area)) throw new Exception("Missing test window.");
+        resize(2*width-area.W,2*height-area.H);
+        if (!GetClientRect(h,out area) || Math.Abs(area.W/dpi-805)>1 || Math.Abs(area.H/dpi-396)>1)
+            throw new Exception("Expected an 805 by 396 client area. Build with --features frame-metrics.");
+
+        // Look for the blue top border of each focused control, away from its text.
+        Action<int,int,int,string> focus = (x,y,w,name) => {
+            if (Region(child,x,y-4,w,8,countBlue:true)<w*dpi*0.6)
+                throw new Exception("Focus outside the compact viewport: " + name);
+        };
+        Click(child,area.W-(int)(40*dpi),(int)(74*dpi)); // Settings
+        Key(child,35); // End
+        focus(40,252,125,"About category");
+        Click(child,area.W-(int)(92*dpi),(int)(235*dpi)); // Local release notes
+        Func<long> title = () => Region(child,145,47,148,24);
+        Func<long> paragraph = () => Region(child,111,98,272,33);
+        long heading=title(), first=paragraph();
+        Key(child,34); // Page Down
+        if (title()!=heading || paragraph()==first) throw new Exception("Release notes did not page down.");
+        Key(child,36); // Home
+        if (title()!=heading || paragraph()!=first) throw new Exception("Home did not restore the opening paragraph.");
+        Key(child,27);
+
+        Key(child,35); // Return focus to the settings root.
+        Tabs(child,19); // Automatic checks switch. Only Tab through links, never open them.
+        for (int link=0; link<6; link++) {
+            Key(child,9);
+            focus(252+182*(link%3),317,130,"project link " + (link+1));
+        }
+        Key(child,112); // F1
+        CheckStep(child,1);
+        Tabs(child,7);
+        focus(615,277,90,"Dark theme");
+        Tabs(child,3);
+        focus(663,280,50,"Reduced motion");
+        Key(child,27);
+    }
+
+    public static void CheckShortcuts(string path, bool compact) {
+        var start = new ProcessStartInfo(path,compact ? "--no-activate --compact-test" : "--no-activate");
+        if (compact) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
         start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
         start.UseShellExecute = false;
         using (var child = Process.Start(start)) {
@@ -477,6 +535,10 @@ public static class WinOrdoSearchTest {
                 WaitForWindow(child);
                 var h = Window(child);
                 double dpi = GetDpiForWindow(h)/96.0;
+                if (compact) {
+                    CheckCompact(child,h,dpi);
+                    return;
+                }
                 if (!SetWindowPos(h,(IntPtr)1,0,0,(int)(880*dpi),(int)(590*dpi),0x12))
                     throw new Exception("Cannot resize shortcut test window.");
                 Thread.Sleep(450);
@@ -819,11 +881,11 @@ try {
     $null = New-Item -ItemType Directory -Path $data
     Set-Content -LiteralPath (Join-Path $data 'updates.toml') -Encoding Ascii -Value 'automatic = false'
     Copy-Item -LiteralPath $app.FullName -Destination $file
-    if ($CheckCpu -or $CheckShortcuts -or $CheckSettings -or $MeasureSettings) {
-        $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
+    if ($CheckCpu -or $CheckShortcuts -or $CheckCompact -or $CheckSettings -or $MeasureSettings) {
+        $value = ($ReducedMotion.IsPresent -or $CheckCompact).ToString().ToLowerInvariant()
         Set-Content -LiteralPath $prefs -Encoding Ascii -Value @('guide_completed = true', ("reduced_motion = " + $value))
         Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'refresh_seconds = 0')
-        if ($CheckShortcuts) {
+        if ($CheckShortcuts -or $CheckCompact) {
             Add-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value 'language = "zh"'
             Add-Content -LiteralPath $prefs -Encoding Ascii -Value 'dense_rows = false'
         }
@@ -845,8 +907,8 @@ try {
             throw 'Welcome tour did not save the selection and finish by keyboard.'
         }
     }
-    if ($CheckShortcuts) {
-        [WinOrdoSearchTest]::CheckShortcuts($file)
+    if ($CheckShortcuts -or $CheckCompact) {
+        [WinOrdoSearchTest]::CheckShortcuts($file, $CheckCompact.IsPresent)
     } elseif ($CheckCpu) {
         $cpu = [WinOrdoSearchTest]::CheckCpu($file)
     } elseif ($CheckSettings -or $MeasureSettings) {
@@ -863,7 +925,10 @@ try {
     if (Test-Path -LiteralPath (Join-Path $data 'history.sqlite3')) {
         throw 'Navigation unexpectedly created a history database.'
     }
-    if ($CheckShortcuts) {
+    if ($CheckCompact) {
+        if (!(Test-Path -LiteralPath (Join-Path $data 'frame-metrics.json'))) { throw 'Build with --features frame-metrics.' }
+        [pscustomobject]@{ AboutVisible=$true; NotesPaging=$true; ProjectLinks=6; GuideTheme=$true; GuideMotion=$true }
+    } elseif ($CheckShortcuts) {
         [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }

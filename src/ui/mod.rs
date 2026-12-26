@@ -96,6 +96,18 @@ pub fn run() -> Result<()> {
         let activate = !std::env::args_os()
             .skip(1)
             .any(|arg| arg == "--no-activate");
+        let minimum = size(px(880.).min(initial.width), px(590.).min(initial.height));
+        // Simulate a small high-DPI work area in a background diagnostic window.
+        #[cfg(feature = "frame-metrics")]
+        let minimum = if !activate
+            && std::env::args_os()
+                .skip(1)
+                .any(|arg| arg == "--compact-test")
+        {
+            size(px(780.).min(minimum.width), px(370.).min(minimum.height))
+        } else {
+            minimum
+        };
         let options = WindowOptions {
             focus: activate,
             // Profiling in a background window keeps keyboard focus with the
@@ -107,10 +119,7 @@ pub fn run() -> Result<()> {
                 WindowOptions::default().inactive_frame_interval
             },
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(
-                px(880.).min(initial.width),
-                px(590.).min(initial.height),
-            )),
+            window_min_size: Some(minimum),
             ..TitleBar::window_options()
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
