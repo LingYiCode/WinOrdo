@@ -652,6 +652,7 @@ impl Desktop {
                 cx,
                 move |s, w, cx| {
                     s.cancel_focus.focus(w, cx);
+                    s.confirmation_scroll = gpui::ScrollHandle::new();
                     s.confirmation = Some(Change {
                         scope,
                         kind,
@@ -970,6 +971,31 @@ impl Desktop {
                 "操作可能中断正在进行的工作，也可能影响依赖此单元的服务。",
                 "This may interrupt ongoing work and affect dependent services."),
         };
+        // Keep wrapped unit names at their natural height. Only the body may
+        // shrink, so a short window never moves the two confirmation buttons.
+        let body = stack()
+            .flex_shrink_0()
+            .gap_3()
+            .pr_2()
+            .child(
+                stack()
+                    .flex_shrink_0()
+                    .p_3()
+                    .gap_1()
+                    .rounded(px(design::RADIUS_CONTROL))
+                    .bg(c.nav)
+                    .child(text(scope, design::CONTROL_FONT_SIZE, c.accent))
+                    .child(strong(change.name.clone(), design::BODY, c.text).whitespace_normal()),
+            )
+            .child(text(explanation, design::BODY, c.muted))
+            .child(text(
+                self.t(
+                    "仅使用当前权限，不自动提权。",
+                    "Uses your current permissions without elevation.",
+                ),
+                design::CAPTION,
+                c.subtle,
+            ));
         stack()
             .absolute()
             .inset_0()
@@ -980,33 +1006,27 @@ impl Desktop {
             .child(feedback::reveal(
                 "confirm-entry",
                 self.frame()
-                    .w(px(467.))
+                    .w(px(if change.name.len() > 128 { 576. } else { 467. }))
+                    .max_w(gpui::relative(0.94))
+                    .max_h(gpui::relative(0.94))
                     .p_5()
                     .gap_3()
-                    .child(strong(title, 17., c.text))
+                    .child(strong(title, 17., c.text).flex_shrink_0())
                     .child(
                         stack()
-                            .p_3()
-                            .gap_1()
-                            .rounded(px(design::RADIUS_CONTROL))
-                            .bg(c.nav)
-                            .child(text(scope, design::CONTROL_FONT_SIZE, c.accent))
+                            .relative()
                             .child(
-                                strong(change.name.clone(), design::BODY, c.text)
-                                    .whitespace_normal(),
-                            ),
+                                stack()
+                                    .id("confirmation-body")
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.confirmation_scroll)
+                                    .child(body),
+                            )
+                            .vertical_scrollbar(&self.confirmation_scroll),
                     )
-                    .child(text(explanation, design::BODY, c.muted))
-                    .child(text(
-                        self.t(
-                            "仅使用当前权限，不自动提权。",
-                            "Uses your current permissions without elevation.",
-                        ),
-                        design::CAPTION,
-                        c.subtle,
-                    ))
                     .child(
                         line()
+                            .flex_shrink_0()
                             .gap_2()
                             .justify_end()
                             .child(
