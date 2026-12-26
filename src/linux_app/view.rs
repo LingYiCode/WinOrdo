@@ -66,6 +66,16 @@ fn kind_icon(kind: Kind) -> I {
     }
 }
 
+// Keep the instance suffix visible. GPUI measures the actual font and width,
+// preserving grapheme boundaries and search highlights on either side.
+fn unit_name(label: Div) -> Div {
+    label
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+}
+
 // Only hide values already shown in the header or summary. A different Id
 // can be a resolved alias, and systemd may have changed since the last scan.
 pub(super) fn repeated_field(unit: &Unit, key: &str, value: &str) -> bool {
@@ -457,11 +467,10 @@ impl Desktop {
             .child(
                 stack()
                     .flex_1()
-                    .child(
+                    .child(unit_name(
                         c.matched_text(unit.name.clone(), &self.filter.query, design::BODY, color)
-                            .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
-                            .truncate(),
-                    )
+                            .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
+                    ))
                     .child(
                         c.matched_text(secondary, &self.filter.query, design::CAPTION, c.muted)
                             .truncate(),
@@ -854,7 +863,7 @@ impl Desktop {
                                     .gap_2()
                                     .child(icon(kind_icon(unit.kind), 17., c.accent))
                                     .child(
-                                        strong(unit.name.clone(), 16., c.text).truncate().flex_1(),
+                                        unit_name(strong(unit.name.clone(), 16., c.text)).flex_1(),
                                     ),
                             )
                             .when(!unit.description.is_empty(), |s| {
@@ -1092,5 +1101,50 @@ impl Render for Desktop {
                         .focus_trap("confirmation", &self.dialog_focus),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_labels_keep_distinct_instance_suffixes_and_short_names() {
+        let mut label = unit_name(div());
+        let Some(gpui::TextOverflow::TruncateMiddle(mark)) = &label.text_style().text_overflow
+        else {
+            panic!("Unit names must preserve both ends");
+        };
+        let platform = gpui_kit::platform::current_platform(true);
+        let text = Arc::new(gpui::TextSystem::new(platform.text_system()));
+        let style = gpui::TextStyle {
+            font_family: "DejaVu Sans".into(),
+            font_weight: gpui::FontWeight::SEMIBOLD,
+            ..Default::default()
+        };
+        let prefix = format!("worker@{}-", "wé".repeat(72));
+        for (size, width) in [(design::BODY, 284.), (16., 300.)] {
+            let mut wrapper = text.line_wrapper(style.font(), px(size));
+            let mut display = |name: String| {
+                let runs = [style.to_run(name.len())];
+                wrapper
+                    .truncate_line(
+                        name.into(),
+                        px(width),
+                        mark,
+                        &runs,
+                        gpui::TruncateFrom::Middle,
+                    )
+                    .0
+            };
+            assert_eq!(display("demo.timer".into()).as_ref(), "demo.timer");
+            for suffix in ["24.service", "25.service", "25.timer"] {
+                let shown = display(format!("{prefix}{suffix}"));
+                assert!(
+                    shown.starts_with("worker@") && shown.contains('…') && shown.ends_with(suffix),
+                    "{shown}"
+                );
+            }
+        }
     }
 }
