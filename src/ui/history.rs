@@ -2,12 +2,60 @@ use super::*;
 use gpui::{AnyElement, Hsla};
 use winordo::changes::{Bundle, Config, Plan, Snapshot};
 
+// Keep version navigation inside the currently visible page and its filters.
+// SQLite IDs order records even when multiple snapshots share a timestamp.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Versions {
+    older: Option<i64>,
+    newer: Option<i64>,
+    position: usize,
+    total: usize,
+}
+
+fn visible_versions(rows: &[Row], records: &[Record], selected: &Record) -> Versions {
+    let mut versions = Versions::default();
+    for row in rows {
+        let Row::History(index) = *row else {
+            continue;
+        };
+        let record = &records[index];
+        if record.before.target != selected.before.target {
+            continue;
+        }
+        versions.total += 1;
+        if record.id > selected.id {
+            versions.newer = Some(record.id);
+        } else {
+            versions.position += 1;
+            if record.id < selected.id && versions.older.is_none() {
+                versions.older = Some(record.id);
+            }
+        }
+    }
+    versions
+}
+
 #[derive(Default)]
 pub(super) struct Pager {
     pub(super) previous: Vec<i64>,
     pub(super) older: bool,
     pub(super) reading: bool,
     generation: u64,
+}
+
+impl Pager {
+    fn destination(&self, older: bool, last: Option<i64>) -> Option<Vec<i64>> {
+        if self.reading {
+            return None;
+        }
+        let mut previous = self.previous.clone();
+        if older {
+            previous.push(last.filter(|_| self.older)?);
+        } else {
+            previous.pop()?;
+        }
+        Some(previous)
+    }
 }
 
 impl Shell {
@@ -21,10 +69,14 @@ impl Shell {
     }
 
     pub(super) fn load_history(&mut self, reset: bool, cx: &Cx) {
+        self.load_history_page(self.history.previous.clone(), reset, cx);
+    }
+
+    fn load_history_page(&mut self, previous: Vec<i64>, reset: bool, cx: &Cx) {
         self.history.generation += 1;
         let generation = self.history.generation;
         self.history.reading = true;
-        let before = self.history.previous.last().copied();
+        let before = previous.last().copied();
         let dir = self.dir.clone();
         self.job(
             cx,
@@ -41,6 +93,8 @@ impl Shell {
                 s.history.reading = false;
                 match result {
                     Ok((records, older)) => {
+                        // A failed page read must keep the old navigation cursor.
+                        s.history.previous = previous;
                         s.records = records;
                         s.history.older = older;
                         if reset {
@@ -56,17 +110,12 @@ impl Shell {
     }
 
     pub(super) fn move_history(&mut self, older: bool, cx: &Cx) {
-        if self.history.reading {
-            return;
+        if let Some(previous) = self
+            .history
+            .destination(older, self.records.last().map(|r| r.id))
+        {
+            self.load_history_page(previous, true, cx);
         }
-        if older {
-            if let Some(row) = self.records.last() {
-                self.history.previous.push(row.id);
-            }
-        } else {
-            self.history.previous.pop();
-        }
-        self.load_history(true, cx);
     }
 
     pub(super) fn history_status(&self, r: &Record) -> (&'static str, Hsla) {
@@ -150,8 +199,7 @@ impl Shell {
                 match result {
                     Ok(()) => {
                         if s.page == Page::History {
-                            s.history.previous.clear();
-                            s.load_history(true, cx);
+                            s.load_history_page(Vec::new(), true, cx);
                         }
                         s.acknowledge(
                             format!("{}  {count}", s.t("已保存快照", "Snapshots saved")),
@@ -233,26 +281,17 @@ impl Shell {
             )
             .into_any_element(),
         ];
-        if self.history_id.is_some() || !self.history_checked.is_empty() {
-            tools.push(
-                self.button(
-                    "export",
-                    self.t("导出选中项", "Export selection"),
-                    Some(I::Download),
-                    Tone::Neutral,
-                    cx,
-                    |s, _, cx| s.export_records(cx),
-                )
-                .into_any_element(),
-            );
-        }
         if self.data.collected_at > 0 {
             tools.push(
                 self.button(
                     "save-all",
                     self.t("快照全部可读配置", "Snapshot readable items"),
                     Some(I::Archive),
-                    Tone::Primary,
+                    if self.records.is_empty() {
+                        Tone::Primary
+                    } else {
+                        Tone::Neutral
+                    },
                     cx,
                     |s, _, cx| s.save_all(cx),
                 )
@@ -270,7 +309,7 @@ impl Shell {
                 "choose-service",
                 Page::Services.label(self.en()),
                 Some(I::Server),
-                Tone::Selected,
+                Tone::Neutral,
                 cx,
                 |s, w, cx| s.navigate(Page::Services, w, cx),
             ))
@@ -375,55 +414,200 @@ impl Shell {
         }
     }
 
+    fn history_versions(&self, versions: Versions, cx: &Cx) -> Div {
+        let c = self.c;
+        let mut row = line()
+            .gap_1()
+            .child(
+                text(
+                    format!(
+                        "{}  {} / {}",
+                        self.t("本页版本", "Versions"),
+                        versions.position,
+                        versions.total
+                    ),
+                    design::CAPTION,
+                    c.muted,
+                )
+                .font_features(design::tabular()),
+            )
+            .child(spacer());
+        for (id, label, glyph, destination) in [
+            (
+                "older-version",
+                self.t("上一版", "Older"),
+                I::ChevronLeft,
+                versions.older,
+            ),
+            (
+                "newer-version",
+                self.t("下一版", "Newer"),
+                I::ChevronRight,
+                versions.newer,
+            ),
+        ] {
+            if let Some(record_id) = destination {
+                row = row.child(
+                    self.button(id, label, Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
+                        if let Some(index) = s.rows.iter().position(
+                            |row| matches!(row, Row::History(i) if s.records[*i].id == record_id),
+                        ) {
+                            s.history_id = Some(record_id);
+                            s.list_cursor = Some(index);
+                            s.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                            s.focus.focus(w, cx);
+                        }
+                    })
+                    .h(px(26.))
+                    .focusable()
+                    .tab_stop(true)
+                    .px(px(4.)),
+                );
+            }
+        }
+        row
+    }
+
+    fn history_actions(&self, cx: &Cx) -> Div {
+        line()
+            .gap_2()
+            .child(
+                self.button(
+                    "restore",
+                    self.t("预览恢复", "Review restore"),
+                    Some(I::Undo2),
+                    Tone::Primary,
+                    cx,
+                    |s, _, _| s.restore(),
+                )
+                .focusable()
+                .tab_stop(true),
+            )
+            .child(
+                self.button(
+                    "export",
+                    self.t("导出", "Export"),
+                    Some(I::Download),
+                    Tone::Neutral,
+                    cx,
+                    |s, _, cx| s.export_records(cx),
+                )
+                .focusable()
+                .tab_stop(true),
+            )
+    }
+
+    fn snapshot_value(&self, label: &'static str, value: &Config) -> Div {
+        line()
+            .gap_2()
+            .justify_between()
+            .child(text(label, design::CAPTION, self.c.muted).flex_shrink_0())
+            .child(strong(
+                self.config_summary(value),
+                design::CONTROL_FONT_SIZE,
+                self.c.text,
+            ))
+    }
+
     pub(super) fn history_detail(&self, cx: &Cx) -> Div {
         let c = self.c;
         let chosen = self.chosen();
         if chosen.is_empty() {
             return self.empty(self.t("尚未保存快照", "No snapshots yet"));
         }
-        let note = self.t(
-            "只恢复服务启动类型或任务定义及启用状态。运行记录和已发生的操作无法回退。",
-            "Restores service startup or task definitions and enabled state. Execution history and side effects cannot be reverted.",
-        );
+        let note = if chosen.iter().any(|r| r.before.config == Config::Absent) {
+            self.t(
+                "恢复到任务创建前会删除该任务。请先核对恢复预览，已执行的操作无法撤销。",
+                "Restoring a task to before its creation removes it. Review the changes first. Completed work cannot be undone.",
+            )
+        } else {
+            self.t(
+                "只恢复服务启动类型或任务定义及启用状态。运行记录和已发生的操作无法回退。",
+                "Restores service startup or task definitions and enabled state. Execution history and side effects cannot be reverted.",
+            )
+        };
         let mut block = stack()
-            .p_4()
-            .gap_3()
-            .flex_shrink_0()
-            .child(strong(
-                format!(
-                    "{} · {}",
-                    self.t("已选记录", "Selected records"),
-                    chosen.len()
-                ),
-                16.,
-                c.text,
-            ))
-            .child(self.button(
-                "restore",
-                self.t("预览恢复", "Review restore"),
-                Some(I::Undo2),
-                Tone::Primary,
+            .p(px(if self.compact { 12. } else { 15. }))
+            .gap(px(10.))
+            .flex_shrink_0();
+        let clear = || {
+            self.button(
+                "clear-records",
+                self.t("清空选择", "Clear"),
+                None,
+                Tone::Quiet,
                 cx,
-                |s, _, _| s.restore(),
-            ))
-            .child(text(note, 12., c.muted));
+                |s, _, _| s.history_checked.clear(),
+            )
+            .h(px(26.))
+            .focusable()
+            .tab_stop(true)
+        };
         if chosen.len() > 1 {
             return block
-                .child(self.button(
-                    "clear-records",
-                    self.t("清空选择", "Clear"),
-                    None,
-                    Tone::Quiet,
-                    cx,
-                    |s, _, _| s.history_checked.clear(),
-                ))
-                .children(
-                    chosen
-                        .into_iter()
-                        .map(|r| text(r.before.target.name().to_owned(), 13., c.text)),
-                );
+                .child(
+                    line()
+                        .gap_2()
+                        .child(strong(
+                            format!("{}  {}", self.t("已选快照", "Selected"), chosen.len()),
+                            16.,
+                            c.text,
+                        ))
+                        .child(spacer())
+                        .child(clear()),
+                )
+                .child(self.history_actions(cx))
+                .child(text(note, design::CAPTION, c.muted))
+                .child(self.divider())
+                .children(chosen.into_iter().map(|r| {
+                    let (status, color) = self.history_status(r);
+                    stack()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(strong(r.before.target.name().to_owned(), 13., c.text))
+                        .child(
+                            line()
+                                .gap_2()
+                                .child(
+                                    text(
+                                        timestamp(Some(r.at), "%Y-%m-%d %H:%M:%S"),
+                                        design::CAPTION,
+                                        c.muted,
+                                    )
+                                    .font_features(design::tabular()),
+                                )
+                                .child(spacer())
+                                .child(text(status, design::CAPTION, color)),
+                        )
+                }));
         }
         let h = chosen[0];
+        let (status, color) = self.history_status(h);
+        block = block
+            .child(strong(h.before.target.name().to_owned(), 16., c.text))
+            .child(
+                line()
+                    .gap_2()
+                    .child(dot(color))
+                    .child(text(status, design::CAPTION, color))
+                    .child(
+                        text(self.history_action(h), design::CAPTION, c.muted)
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .when(!self.history_checked.is_empty(), |row| row.child(clear())),
+            )
+            .child(
+                text(timestamp(Some(h.at), "%Y-%m-%d %H:%M:%S"), 13., c.text)
+                    .font_features(design::tabular()),
+            );
+        if self.history_checked.is_empty() {
+            let versions = visible_versions(&self.rows, &self.records, h);
+            if versions.total > 1 {
+                block = block.child(self.history_versions(versions, cx));
+            }
+        }
+        block = block.child(self.history_actions(cx));
         if let Some(batch) = h.batch
             && matches!(h.status.as_str(), "applied" | "saved")
         {
@@ -458,24 +642,14 @@ impl Shell {
             }
         }
         block = block
+            .child(text(note, design::CAPTION, c.muted))
             .child(self.divider())
-            .child(strong(h.before.target.name().to_owned(), 15., c.text))
-            .child(self.property(
-                self.history_action(h),
-                timestamp(Some(h.at), "%Y-%m-%d %H:%M:%S"),
-            ))
-            .child(self.property(
-                self.t("快照值", "Saved value"),
-                self.config_summary(&h.before.config),
-            ));
+            .child(self.snapshot_value(self.t("快照值", "Saved"), &h.before.config));
         if !h.message.is_empty() {
             block = block.child(text(h.message.clone(), 13., c.bad));
         }
         if let Some(after) = &h.after {
-            block = block.child(self.property(
-                self.t("操作后", "After operation"),
-                self.config_summary(after),
-            ));
+            block = block.child(self.snapshot_value(self.t("操作后", "After operation"), after));
             if let (Config::Task { xml: a, .. }, Config::Task { xml: b, .. }) =
                 (&h.before.config, after)
                 && a != b
@@ -485,33 +659,112 @@ impl Shell {
         }
         match Snapshot::from_inventory(&self.data, &h.before.target) {
             Ok(now) => {
-                block = block.child(self.property(
-                    self.t("当前值", "Current value"),
-                    self.config_summary(&now.config),
-                ));
+                block = block.child(self.snapshot_value(self.t("当前值", "Current"), &now.config));
                 if now.config == h.before.config {
                     block =
                         block.child(text(self.t("与快照一致", "Matches snapshot"), 13., c.good));
-                } else if let (Config::Task { xml: a, .. }, Config::Task { xml: b, .. }) =
-                    (&h.before.config, &now.config)
-                    && a != b
-                {
-                    block = block.child(self.xml_diff(a, b));
+                } else {
+                    block = block.child(text(
+                        self.t("与快照不同", "Differs from snapshot"),
+                        13.,
+                        c.warn,
+                    ));
+                    if let (Config::Task { xml: a, .. }, Config::Task { xml: b, .. }) =
+                        (&h.before.config, &now.config)
+                        && a != b
+                        && h.after.as_ref() != Some(&now.config)
+                    {
+                        block = block.child(self.xml_diff(a, b));
+                    }
                 }
             }
             Err(e) => block = block.child(text(e.to_string(), 13., c.warn)),
         }
         if let Config::Task { xml, .. } = &h.before.config {
             let xml = xml.clone();
-            block = block.child(self.button(
-                "saved-xml",
-                self.t("查看快照 XML", "View saved XML"),
-                Some(I::FileCode),
-                Tone::Neutral,
-                cx,
-                move |s, _, _| s.dialog = Some(Dialog::Info("XML".into(), xml.clone())),
-            ));
+            block = block.child(
+                self.button(
+                    "saved-xml",
+                    self.t("查看快照 XML", "View saved XML"),
+                    Some(I::FileCode),
+                    Tone::Quiet,
+                    cx,
+                    move |s, _, _| s.dialog = Some(Dialog::Info("XML".into(), xml.clone())),
+                )
+                .focusable()
+                .tab_stop(true),
+            );
         }
         block
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pager_keeps_the_visible_cursor_until_the_next_read_succeeds() {
+        let mut pager = Pager {
+            previous: vec![400],
+            older: true,
+            ..Pager::default()
+        };
+        assert_eq!(pager.destination(true, Some(100)), Some(vec![400, 100]));
+        assert_eq!(pager.destination(false, Some(100)), Some(vec![]));
+        assert_eq!(pager.previous, [400]);
+        pager.reading = true;
+        assert_eq!(pager.destination(true, Some(100)), None);
+        pager.reading = false;
+        pager.older = false;
+        assert_eq!(pager.destination(true, Some(100)), None);
+        assert_eq!(Pager::default().destination(false, None), None);
+    }
+
+    fn record(id: i64, path: &str) -> Record {
+        Record {
+            id,
+            at: 42,
+            action: "save".into(),
+            restoring: false,
+            before: Snapshot {
+                target: Target::Task(path.into()),
+                config: Config::Task {
+                    enabled: true,
+                    xml: String::new(),
+                },
+            },
+            after: None,
+            status: "saved".into(),
+            message: String::new(),
+            batch: None,
+        }
+    }
+
+    #[test]
+    fn version_links_skip_hidden_records_and_other_targets_even_on_tied_timestamps() {
+        let records = [
+            record(6, "sync"),
+            record(5, "sync"),
+            record(4, "backup"),
+            record(3, "sync"),
+            record(2, "sync"),
+            record(1, "sync"),
+        ];
+        let rows = [0, 1, 2, 3, 5].map(Row::History);
+        let version = visible_versions(&rows, &records, &records[3]);
+        assert_eq!(
+            version,
+            Versions {
+                older: Some(1),
+                newer: Some(5),
+                position: 2,
+                total: 4,
+            }
+        );
+        let only = visible_versions(&rows, &records, &records[2]);
+        assert_eq!(only.total, 1);
+        assert_eq!((only.older, only.newer), (None, None));
+        assert_eq!(visible_versions(&rows, &records, &records[0]).newer, None);
     }
 }
