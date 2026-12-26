@@ -141,6 +141,22 @@ click_at 498 230
 xdotool key F5 Escape
 sleep 0.4
 [[ $(grep -c '^--user list-units ' "$WINORDO_TEST_LOG") == 2 ]]
+# From the root, change only the temporary preferences. Keep focus across scope changes.
+xdotool key --delay 100 Tab space Tab Return
+sleep 0.4
+grep -qx 'theme = "light"' "$XDG_CONFIG_HOME/winordo/config.toml"
+grep -qx 'language = "en"' "$XDG_CONFIG_HOME/winordo/config.toml"
+xdotool key --delay 100 Tab Return
+wait_for_call '--system show demo.timer' 2
+xdotool key --delay 100 Tab space
+wait_for_call '--user show demo.timer' 2
+xdotool key --delay 100 Tab Return
+wait_for_call '--user show demo.timer' 3
+# Move backward from search to Services, then forward to Failed only.
+xdotool key --delay 100 ctrl+f shift+Tab shift+Tab shift+Tab Return
+wait_for_call '--user show alpha.service' 1
+xdotool key --delay 100 Tab Tab space
+wait_for_call '--user show beta.service' 2
 close_window
 [[ $(grep -Ev '^--(system|user) (list-|show )' "$WINORDO_TEST_LOG") == '--system start alpha.service' ]]
 echo 'Verified CLI, both languages, scope, filters, search, pinned actions, keyboard access and safe confirmation.'

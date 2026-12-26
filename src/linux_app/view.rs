@@ -126,6 +126,16 @@ impl Desktop {
             .bg(bg)
             .border_1()
             .border_color(border)
+            // Keep the focus handle during refresh, but skip unavailable buttons in Tab order.
+            // The confirmation dialog supplies its own handles and default focus.
+            .when(self.confirmation.is_none(), |s| {
+                s.focusable()
+                    .tab_stop(tone != Tone::Disabled)
+                    .focus_visible(|el| el.border_color(c.text))
+            })
+            .when(tone == Tone::Disabled, |s| {
+                s.aria_description(self.t("暂不可用", "Unavailable"))
+            })
             .when(tone != Tone::Disabled, |s| {
                 s.cursor_pointer()
                     .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
@@ -197,25 +207,29 @@ impl Desktop {
                             s.theme(w, cx);
                             s.save();
                         })
+                        .aria_description(self.t("切换主题", "Change theme"))
                         .w(px(theme_width))
                         .justify_start(),
                     )
-                    .child(self.button(
-                        "language",
-                        self.t("English", "简体中文"),
-                        None,
-                        Tone::Quiet,
-                        cx,
-                        |s, w, cx| {
-                            s.prefs.language = if s.prefs.language == Language::Zh {
-                                Language::En
-                            } else {
-                                Language::Zh
-                            };
-                            s.localize(w, cx);
-                            s.save();
-                        },
-                    )),
+                    .child(
+                        self.button(
+                            "language",
+                            self.t("English", "简体中文"),
+                            None,
+                            Tone::Quiet,
+                            cx,
+                            |s, w, cx| {
+                                s.prefs.language = if s.prefs.language == Language::Zh {
+                                    Language::En
+                                } else {
+                                    Language::Zh
+                                };
+                                s.localize(w, cx);
+                                s.save();
+                            },
+                        )
+                        .aria_description(self.t("切换至英语", "Switch to Simplified Chinese")),
+                    ),
             )
     }
 
@@ -246,13 +260,15 @@ impl Desktop {
             } else {
                 Tone::Quiet
             };
-            scopes =
-                scopes.child(
-                    self.button(id, label, Some(glyph), tone, cx, move |s, w, cx| {
+            scopes = scopes.child(
+                self.button(id, label, Some(glyph), tone, cx, move |s, w, cx| {
+                    if !w.last_input_was_keyboard() {
                         s.focus.focus(w, cx);
-                        s.scope(scope, cx);
-                    }),
-                );
+                    }
+                    s.scope(scope, cx);
+                })
+                .aria_toggled((self.scope == scope).into()),
+            );
         }
         line()
             .w_full()
@@ -265,25 +281,31 @@ impl Desktop {
             ))
             .child(spacer())
             .child(scopes)
-            .child(self.button(
-                "refresh",
-                if self.loading {
-                    self.t("正在读取…", "Loading…")
-                } else {
-                    self.t("刷新  F5", "Refresh  F5")
-                },
-                Some(I::RefreshCw),
-                if self.busy || self.loading {
-                    Tone::Disabled
-                } else {
-                    Tone::Normal
-                },
-                cx,
-                |s, _, cx| {
-                    s.feedback = None;
-                    s.refresh(cx);
-                },
-            ))
+            .child(
+                self.button(
+                    "refresh",
+                    if self.loading {
+                        self.t("正在读取…", "Loading…")
+                    } else {
+                        self.t("刷新  F5", "Refresh  F5")
+                    },
+                    Some(I::RefreshCw),
+                    if self.busy || self.loading {
+                        Tone::Disabled
+                    } else {
+                        Tone::Normal
+                    },
+                    cx,
+                    |s, _, cx| {
+                        if s.loading || s.busy || s.confirmation.is_some() {
+                            return;
+                        }
+                        s.feedback = None;
+                        s.refresh(cx);
+                    },
+                )
+                .aria_keyshortcuts("F5"),
+            )
     }
 
     fn filters(&self, window: &Window, cx: &Cx) -> Div {
@@ -310,6 +332,12 @@ impl Desktop {
             bar = bar.child(
                 line()
                     .id(id)
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{label} {count}"))
+                    .aria_toggled(active.into())
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|el| el.bg(c.tint).border_color(c.text))
                     .h(px(design::SEARCH_HEIGHT))
                     .flex_shrink_0()
                     .gap(px(6.))
@@ -325,7 +353,9 @@ impl Desktop {
                             .font_features(design::tabular()),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.focus.focus(w, cx);
+                        if !w.last_input_was_keyboard() {
+                            s.focus.focus(w, cx);
+                        }
                         if s.filter.kind != kind {
                             s.filter.kind = kind;
                             s.filter_rows(cx);
@@ -335,22 +365,27 @@ impl Desktop {
         }
         let editing = self.search.focus_handle(cx).is_focused(window);
         bar.child(div().h(px(17.)).w(px(1.)).bg(c.line))
-            .child(self.button(
-                "failed",
-                format!("{}  {}", self.t("仅失败", "Failed only"), r.failed),
-                Some(I::CircleAlert),
-                if self.filter.failed {
-                    Tone::Danger
-                } else {
-                    Tone::Quiet
-                },
-                cx,
-                |s, w, cx| {
-                    s.focus.focus(w, cx);
-                    s.filter.failed = !s.filter.failed;
-                    s.filter_rows(cx);
-                },
-            ))
+            .child(
+                self.button(
+                    "failed",
+                    format!("{}  {}", self.t("仅失败", "Failed only"), r.failed),
+                    Some(I::CircleAlert),
+                    if self.filter.failed {
+                        Tone::Danger
+                    } else {
+                        Tone::Quiet
+                    },
+                    cx,
+                    |s, w, cx| {
+                        if !w.last_input_was_keyboard() {
+                            s.focus.focus(w, cx);
+                        }
+                        s.filter.failed = !s.filter.failed;
+                        s.filter_rows(cx);
+                    },
+                )
+                .aria_toggled(self.filter.failed.into()),
+            )
             .child(spacer())
             .child(
                 line()
@@ -625,13 +660,7 @@ impl Desktop {
                     });
                 },
             );
-            // Let GPUI activate on key release, after checking focus hasn't moved.
-            toolbar = toolbar.child(button.when(tone != Tone::Disabled, |button| {
-                button
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|el| el.border_color(self.colors.text))
-            }));
+            toolbar = toolbar.child(button);
         }
         toolbar
     }
@@ -805,6 +834,13 @@ impl Desktop {
                     .child(
                         line()
                             .id("dismiss-feedback")
+                            .role(gpui::Role::Button)
+                            .aria_label(self.t("关闭操作反馈", "Dismiss feedback"))
+                            .focusable()
+                            .tab_stop(true)
+                            .border_1()
+                            .border_color(color.alpha(0.))
+                            .focus_visible(|el| el.border_color(c.text))
                             .justify_center()
                             .flex_shrink_0()
                             .size(px(24.))
@@ -812,7 +848,8 @@ impl Desktop {
                             .cursor_pointer()
                             .hover(move |el| el.bg(color.alpha(0.12)))
                             .child(icon(I::X, 15., color))
-                            .on_click(cx.listener(|s, _, _, cx| {
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.focus.focus(w, cx);
                                 s.feedback = None;
                                 cx.notify();
                             })),
