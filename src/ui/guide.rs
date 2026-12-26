@@ -559,7 +559,16 @@ impl Shell {
             .gap_3()
             .child(progress)
             .child(text(format!("{} / 3", step as usize + 1), 12., c.muted))
-            .child(spacer())
+            .child(line().id("guide-notice").flex_1().gap_1().when_some(
+                self.notice.as_deref(),
+                |v, message| {
+                    let summary = notice_summary(message).to_owned();
+                    v.role(gpui::Role::Alert)
+                        .aria_label(summary.clone())
+                        .child(icon(I::CircleAlert, 15., c.warn))
+                        .child(text(summary, design::CAPTION, c.warn).min_w_0().truncate())
+                },
+            ))
             .child(
                 self.button(
                     "skip-tour",

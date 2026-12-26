@@ -287,6 +287,7 @@ struct Shell {
     c: Colors,
     focus: FocusHandle,
     dialog_focus: FocusHandle,
+    notice_focus: FocusHandle,
     search: Entity<InputState>,
     visible: bool,
     loading: bool,
@@ -419,6 +420,7 @@ impl Shell {
             c: design::palette(false, appearance.accent),
             focus,
             dialog_focus: cx.focus_handle(),
+            notice_focus: cx.focus_handle(),
             search,
             visible: true,
             loading: false,
@@ -842,6 +844,10 @@ impl Shell {
         cx.notify();
     }
 
+    fn modal_open(&self) -> bool {
+        self.dialog.is_some() || self.guide.is_some() || self.quick.is_some()
+    }
+
     fn footer(&self, cx: &Cx) -> Div {
         let c = self.c;
         let status = if self.busy {
@@ -853,6 +859,37 @@ impl Shell {
         } else {
             self.t("已刷新", "Updated")
         };
+        let notice = self.notification(cx);
+        let mut info = line().flex_1().gap_2();
+        if notice.is_none() || self.busy || self.loading || self.auto_refresh.failed {
+            info = info
+                .child(dot(if self.loading || self.busy {
+                    c.accent
+                } else if self.auto_refresh.failed {
+                    c.warn
+                } else {
+                    c.good
+                }))
+                .child(text(status, 12., c.muted).flex_shrink_0());
+        }
+        info = if let Some(notice) = notice {
+            info.child(notice)
+        } else {
+            info.when_some(self.auto_refresh.completed, |s, at| {
+                s.child(
+                    text(timestamp(Some(at), "%H:%M:%S"), 12., c.muted)
+                        .font_features(design::tabular())
+                        .flex_shrink_0(),
+                )
+            })
+            .child(div().w(px(1.)).h(px(13.)).mx_1().bg(c.line))
+            .child(icon(I::Monitor, 14., c.subtle))
+            .child(
+                text(self.t("本地计算机", "Local computer"), 12., c.muted)
+                    .min_w_0()
+                    .truncate(),
+            )
+        };
         line()
             .h(px(design::FOOTER_HEIGHT))
             .flex_shrink_0()
@@ -861,25 +898,10 @@ impl Shell {
             .bg(c.bg)
             .border_t_1()
             .border_color(c.line)
-            .child(dot(if self.loading || self.busy {
-                c.accent
-            } else if self.auto_refresh.failed {
-                c.warn
-            } else {
-                c.good
-            }))
-            .child(text(status, 12., c.muted))
-            .when_some(self.auto_refresh.completed, |s, at| {
-                s.child(
-                    text(timestamp(Some(at), "%H:%M:%S"), 12., c.muted)
-                        .font_features(design::tabular()),
-                )
+            .child(info)
+            .when(self.trace.active(), |s| {
+                s.child(self.trace_status(cx).flex_shrink_0())
             })
-            .child(div().w(px(1.)).h(px(13.)).mx_1().bg(c.line))
-            .child(icon(I::Monitor, 14., c.subtle))
-            .child(text(self.t("本地计算机", "Local computer"), 12., c.muted))
-            .child(spacer())
-            .when(self.trace.active(), |s| s.child(self.trace_status(cx)))
             .when(!self.data.warnings.is_empty(), |s| {
                 s.child(self.button(
                     "warnings",
@@ -929,7 +951,15 @@ impl Render for Shell {
             window.last_input_was_keyboard() || self.page == Page::Search,
         );
         self.advance_guide(window, cx);
-        let modal = self.dialog.is_some() || self.guide.is_some() || self.quick.is_some();
+        let modal = self.modal_open();
+        // An acknowledgement can expire while its details or close button has focus.
+        if !modal
+            && self.notice.is_none()
+            && self.acknowledgement.is_none()
+            && self.notice_focus.contains_focused(window, cx)
+        {
+            self.focus.focus(window, cx);
+        }
         self.sync_dialog_focus(modal, window, cx);
         self.sync_refresh_timer(cx);
         self.schedule_release_check(cx);
@@ -998,9 +1028,6 @@ impl Render for Shell {
             .child(page)
             .when(!preview, |el| el.child(self.footer(cx)))
             .when(preview, |el| el.child(div().h(px(design::FOOTER_HEIGHT))))
-            .when(self.guide.is_none() && self.quick.is_none(), |v| {
-                v.children(self.notification(cx))
-            })
             .when(modal, |v| {
                 v.child(
                     stack()
@@ -1013,9 +1040,6 @@ impl Render for Shell {
                         .children(self.quick.clone())
                         .focus_trap("modal", &self.dialog_focus),
                 )
-            })
-            .when(self.guide.is_some() || self.quick.is_some(), |v| {
-                v.children(self.notification(cx))
             })
             .when(self.can_lookup(), |el| el.child(self.app_drop_zone(cx)))
     }

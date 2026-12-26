@@ -445,73 +445,126 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn notification(&self, cx: &Cx) -> Option<Div> {
-        let is_error = self.notice.is_some();
+    fn take_notification(&mut self, w: &mut Window, cx: &mut Cx) -> Option<String> {
+        if self.modal_open() {
+            return None;
+        }
+        self.focus.focus(w, cx);
+        let acknowledgement = self.acknowledgement.take().map(|(msg, _)| msg);
+        self.notice.take().or(acknowledgement)
+    }
+
+    pub(super) fn notification(&self, cx: &Cx) -> Option<Stateful<Div>> {
+        if self.modal_open() {
+            return None;
+        }
         let message = self
             .notice
-            .as_ref()
-            .or_else(|| self.acknowledgement.as_ref().map(|(msg, _)| msg))?
-            .clone();
+            .as_deref()
+            .or_else(|| self.acknowledgement.as_ref().map(|(msg, _)| msg.as_str()))?;
+        let summary: SharedString = notice_summary(message).to_owned().into();
         let c = self.c;
-        let long = message.chars().count() > 11;
+        let error = self.notice.is_some();
+        let details = self.t("查看通知详情", "Show notification details");
         let content = line()
             .id("notice-body")
-            .gap_2()
-            .flex_1()
+            .role(gpui::Role::Button)
+            .aria_label(details)
+            .aria_description(summary.clone())
+            .focusable()
+            .tab_stop(true)
+            .h(px(26.))
+            .px_1()
+            .gap_1()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(px(design::RADIUS_CONTROL))
+            .focus_visible(|v| v.border_color(c.accent))
+            .cursor_pointer()
+            .hover(move |v| v.bg(c.hover))
             .child(icon(
-                if is_error {
+                if error {
                     I::CircleAlert
                 } else {
                     I::CircleCheck
                 },
-                18.,
-                if is_error { c.warn } else { c.good },
+                15.,
+                if error { c.warn } else { c.good },
             ))
-            .child(text(message.clone(), 13., c.text).flex_1().truncate())
-            .when(is_error || long, |el| {
-                el.cursor_pointer()
-                    .child(icon(I::ArrowUpRight, 14., c.subtle))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.notice = None;
-                        s.acknowledgement = None;
-                        s.dialog = Some(super::Dialog::Info(
-                            s.t("提示", "Message").into(),
-                            message.clone(),
-                        ));
-                        cx.notify();
-                    }))
-            });
+            .child(
+                text(summary.clone(), design::CAPTION, c.text)
+                    .min_w_0()
+                    .truncate(),
+            )
+            .child(icon(I::ArrowUpRight, 14., c.subtle))
+            .on_click(cx.listener(|s, _, w, cx| {
+                if let Some(message) = s.take_notification(w, cx) {
+                    s.dialog = Some(super::Dialog::Info(
+                        s.t("通知详情", "Notification details").into(),
+                        message,
+                    ));
+                    cx.notify();
+                }
+            }));
         Some(
-            div()
-                .absolute()
-                .bottom(px(design::FOOTER_HEIGHT + design::PAGE_PADDING_BOTTOM))
-                .right(px(22.))
+            line()
+                .id("notification")
+                .track_focus(&self.notice_focus)
+                .role(if error {
+                    gpui::Role::Alert
+                } else {
+                    gpui::Role::Status
+                })
+                .aria_label(summary)
+                .flex_1()
+                .gap_1()
+                .child(content)
                 .child(
-                    line()
-                        .occlude()
-                        .bg(c.surface)
-                        .border_1()
-                        .border_color(c.line)
-                        .shadow_lg()
-                        .rounded(px(design::RADIUS_PANEL))
-                        .w(px(if is_error || long { 402. } else { 235. }))
-                        .pl(px(15.))
-                        .pr_2()
-                        .py_2()
-                        .gap_2()
-                        .child(content)
-                        .child(self.button(
-                            "dismiss",
-                            "",
-                            Some(I::Close),
-                            Tone::Quiet,
-                            cx,
-                            |s, _, _| {
-                                s.notice = None;
-                                s.acknowledgement = None;
-                            },
-                        )),
+                    self.button(
+                        "dismiss",
+                        "",
+                        Some(I::Close),
+                        Tone::Quiet,
+                        cx,
+                        |s, w, cx| {
+                            s.take_notification(w, cx);
+                        },
+                    )
+                    .aria_label(self.t("关闭通知", "Dismiss notification"))
+                    .focusable()
+                    .tab_stop(true)
+                    .h(px(26.)),
                 ),
         )
+    }
+}
+
+// GPUI truncates each line individually. Keep the original for the details dialog.
+pub(super) fn notice_summary(message: &str) -> &str {
+    message
+        .split(['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'])
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notice_summary;
+
+    #[test]
+    fn multiline_notices_show_only_the_first_nonempty_line() {
+        let message = "\r\n  config.toml: TOML parse error at line 1  \r\n  1 | bad\r\n    | ^";
+        assert_eq!(
+            notice_summary(message),
+            "config.toml: TOML parse error at line 1"
+        );
+        for separator in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            assert_eq!(
+                notice_summary(&format!("保存失败{separator}文件只读")),
+                "保存失败"
+            );
+        }
+        assert_eq!(notice_summary("Path copied"), "Path copied");
     }
 }
