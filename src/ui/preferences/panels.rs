@@ -243,12 +243,12 @@ impl Shell {
                 "Checks Windows animation effects when you return to WinOrdo.",
             ),
             Some(false) => self.t(
-                "切换页面、查看引导和展开依赖时使用平滑过渡。",
-                "Smooth transitions for pages, the welcome tour and dependency branches.",
+                "鼠标点击切页时平滑过渡，键盘切页时立即显示。",
+                "Mouse clicks animate page changes. Keyboard navigation is instant.",
             ),
             Some(true) => self.t(
-                "直接显示新内容，保留选中状态和键盘焦点提示。",
-                "Show changes instantly while keeping selection and focus indicators.",
+                "鼠标和键盘都能即时切页，保留选中状态和焦点提示。",
+                "Pages switch instantly. Selection and focus indicators stay visible.",
             ),
         };
         let selector = self.choice(
@@ -346,40 +346,40 @@ impl Shell {
             .w_full()
             .h(px(if self.short { 74. } else { 110. }))
             .overflow_hidden();
-        for (tasks, label, glyph, rows) in [
+        for (page, label, rows) in [
             (
-                false,
+                Page::Services,
                 self.t("服务", "Services"),
-                I::Server,
                 [
                     ("Windows Audio", State::Running),
                     ("Print Spooler", State::Stopped),
                 ],
             ),
             (
-                true,
+                Page::Tasks,
                 self.t("计划任务", "Tasks"),
-                I::CalendarClock,
                 [
                     (self.t("磁盘清理", "Disk cleanup"), State::Ready),
                     (self.t("自动维护", "Maintenance"), State::Running),
                 ],
             ),
         ] {
-            let ink = if tasks == active { c.accent } else { c.muted };
+            let tasks = page == Page::Tasks;
+            let selected = tasks == active;
+            let ink = if selected { c.accent } else { c.muted };
             tabs = tabs.child(
                 line()
                     .id(("preview-tab", usize::from(tasks)))
                     .role(Role::Tab)
                     .aria_label(label)
-                    .aria_selected(tasks == active)
+                    .aria_selected(selected)
                     .w(px(width))
                     .h_full()
                     .justify_center()
                     .gap_2()
                     .cursor_pointer()
                     .hover(move |v| v.bg(c.accent.alpha(0.05)))
-                    .child(icon(glyph, 15., ink))
+                    .child(page.page_icon(selected, 15., ink))
                     .child(text(label, 13., ink))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.preferences.demo = tasks;
@@ -387,7 +387,7 @@ impl Shell {
                         cx.notify();
                     })),
             );
-            if tasks == active {
+            if selected {
                 // Use exactly the app's entrance animation. Blending two text
                 // layers makes both lists illegible half-way through a switch.
                 let remaining = if tasks { 1. - position } else { -position };
