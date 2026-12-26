@@ -4,27 +4,43 @@
 use super::*;
 
 enum Item {
+    Search(Target),
     Event(Event),
     Finding(Finding),
 }
 
 impl Item {
-    fn capture(shell: &Shell, index: usize) -> Option<Self> {
-        match *shell.rows.get(index)? {
-            Row::Event(i) => Some(Self::Event(shell.data.events.get(i)?.clone())),
-            Row::Issue(i) => Some(Self::Finding(shell.index.findings.get(i)?.clone())),
-            _ => None,
+    fn capture(
+        index: Option<usize>,
+        rows: &[Row],
+        data: &Inventory,
+        findings: &[Finding],
+    ) -> Option<Self> {
+        match *rows.get(index?)? {
+            Row::Service(i) => Some(Self::Search(Target::Service(
+                data.services.get(i)?.name.clone(),
+            ))),
+            Row::Task(i) => Some(Self::Search(Target::Task(data.tasks.get(i)?.path.clone()))),
+            Row::Event(i) => Some(Self::Event(data.events.get(i)?.clone())),
+            Row::Issue(i) => Some(Self::Finding(findings.get(i)?.clone())),
+            Row::History(_) => None,
         }
     }
 
-    fn locate(&self, rows: &[Row], events: &[Event], findings: &[Finding]) -> Option<usize> {
+    fn locate(&self, rows: &[Row], data: &Inventory, findings: &[Finding]) -> Option<usize> {
         // Record IDs belong to individual channels, and inferred task runs
         // may all have ID zero. Match the full record, including its source.
         let mut hits = rows
             .iter()
             .enumerate()
             .filter(|(_, row)| match (self, row) {
-                (Self::Event(old), Row::Event(i)) => events.get(*i) == Some(old),
+                (Self::Search(Target::Service(name)), Row::Service(i)) => {
+                    data.services.get(*i).is_some_and(|s| &s.name == name)
+                }
+                (Self::Search(Target::Task(path)), Row::Task(i)) => {
+                    data.tasks.get(*i).is_some_and(|t| &t.path == path)
+                }
+                (Self::Event(old), Row::Event(i)) => data.events.get(*i) == Some(old),
                 (Self::Finding(old), Row::Issue(i)) => findings
                     .get(*i)
                     .is_some_and(|new| new.target == old.target && new.issue == old.issue),
@@ -52,20 +68,27 @@ fn restore_offset(offset: f32, height: f32, before: usize, after: usize) -> f32 
 
 impl ReadingPosition {
     pub(in crate::ui) fn capture(shell: &Shell) -> Self {
-        if !matches!(shell.page, Page::Timeline | Page::Optimizer) {
+        if !matches!(shell.page, Page::Timeline | Page::Optimizer | Page::Search) {
             return Self::default();
         }
-        let selected = shell.list_cursor.and_then(|i| Item::capture(shell, i));
+        let capture = |i| Item::capture(i, &shell.rows, &shell.data, &shell.index.findings);
+        let selected = capture(shell.list_cursor);
+        // Only an explicit keyboard cursor overrides Enter's default app lookup.
+        if shell.page == Page::Search {
+            return Self {
+                selected,
+                first: None,
+            };
+        }
         let scroll = shell.scroll.0.borrow();
         let offset = f32::from(scroll.base_handle.offset().y);
         let first = top_index(offset, shell.inventory_row_height(), selected.is_some())
-            .and_then(|i| Item::capture(shell, i).map(|item| (i, item)));
+            .and_then(|i| capture(Some(i)).map(|item| (i, item)));
         Self { selected, first }
     }
 
     pub(in crate::ui) fn restore(self, shell: &mut Shell) {
-        let lookup =
-            |item: &Item| item.locate(&shell.rows, &shell.data.events, &shell.index.findings);
+        let lookup = |item: &Item| item.locate(&shell.rows, &shell.data, &shell.index.findings);
         if let Some(selected) = self.selected {
             shell.list_cursor = lookup(&selected);
         }
@@ -112,17 +135,51 @@ mod tests {
     }
 
     #[test]
+    fn search_refresh_preserves_only_explicit_service_and_task_choices() {
+        let mut data = Inventory {
+            services: ["A", "B"]
+                .map(|name| Service {
+                    name: name.into(),
+                    display: "Shared".into(),
+                    ..Default::default()
+                })
+                .into(),
+            tasks: [r"\One\Update", r"\Two\Update"]
+                .map(|path| Task {
+                    path: path.into(),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let rows = [Row::Service(0), Row::Service(1), Row::Task(0), Row::Task(1)];
+        assert!(Item::capture(None, &rows, &data, &[]).is_none());
+        let service = Item::capture(Some(1), &rows, &data, &[]).unwrap();
+        let task = Item::capture(Some(3), &rows, &data, &[]).unwrap();
+        data.services.reverse();
+        data.tasks.reverse();
+        assert_eq!(service.locate(&rows, &data, &[]), Some(0));
+        assert_eq!(task.locate(&rows, &data, &[]), Some(2));
+        let remaining = [Row::Service(1), Row::Task(1)];
+        assert_eq!(service.locate(&remaining, &data, &[]), None);
+        assert_eq!(task.locate(&remaining, &data, &[]), None);
+    }
+
+    #[test]
     fn a_newer_event_does_not_take_the_highlight_after_refresh() {
         let record = Item::Event(event(10, true));
-        let data = [event(11, true), event(10, false), event(10, true)];
+        let mut data = Inventory {
+            events: vec![event(11, true), event(10, false), event(10, true)],
+            ..Default::default()
+        };
         assert_eq!(
             record.locate(&[Row::Event(0), Row::Event(2)], &data, &[]),
             Some(1)
         );
         assert_eq!(record.locate(&[Row::Event(1)], &data, &[]), None);
-        let ambiguous = [event(10, true), event(10, true)];
+        data.events = vec![event(10, true), event(10, true)];
         assert_eq!(
-            record.locate(&[Row::Event(0), Row::Event(1)], &ambiguous, &[]),
+            record.locate(&[Row::Event(0), Row::Event(1)], &data, &[]),
             None
         );
     }
@@ -139,11 +196,12 @@ mod tests {
         };
         let selected = Item::Finding(entry.clone());
         let findings = [other, entry];
+        let data = Inventory::default();
         assert_eq!(
-            selected.locate(&[Row::Issue(0), Row::Issue(1)], &[], &findings),
+            selected.locate(&[Row::Issue(0), Row::Issue(1)], &data, &findings),
             Some(1)
         );
-        assert_eq!(selected.locate(&[Row::Issue(0)], &[], &findings), None);
+        assert_eq!(selected.locate(&[Row::Issue(0)], &data, &findings), None);
     }
 
     #[test]
