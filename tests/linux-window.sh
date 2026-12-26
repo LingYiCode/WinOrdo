@@ -84,6 +84,17 @@ click_at 498 230
 xdotool key F5 Escape
 sleep 0.4
 [[ $(grep -c '^--system list-units ' "$WINORDO_TEST_LOG") == 1 ]]
+# Tab from search to Start. While the prompt is open, F5 must not refresh.
+# Escape from the confirm button must leave Return harmless and search usable.
+xdotool key --delay 100 ctrl+f Tab Return
+sleep 0.35
+xdotool key --delay 100 Tab F5 Escape Return
+sleep 0.4
+[[ $(grep -c '^--system list-units ' "$WINORDO_TEST_LOG") == 1 ]]
+if grep -Ev '^--system (list-|show )' "$WINORDO_TEST_LOG"; then
+    echo 'Keyboard cancellation triggered an operation.' >&2
+    exit 1
+fi
 xdotool key ctrl+f
 xdotool type --delay 30 beta
 wait_for_call '--system show beta.service' 1
@@ -104,7 +115,9 @@ if grep -Ev '^--system (list-|show )' "$WINORDO_TEST_LOG"; then
     echo 'Unexpected operation before confirmation.' >&2
     exit 1
 fi
-click_at 498 230
+# Space opens the same prompt. Only an explicit Tab and Return may start alpha.
+xdotool key --delay 100 ctrl+f Tab space
+sleep 0.35
 xdotool key Tab Return
 wait_for_call '--system start alpha.service' 1
 wait_for_call '--system show alpha.service' 4
@@ -130,4 +143,4 @@ sleep 0.4
 [[ $(grep -c '^--user list-units ' "$WINORDO_TEST_LOG") == 2 ]]
 close_window
 [[ $(grep -Ev '^--(system|user) (list-|show )' "$WINORDO_TEST_LOG") == '--system start alpha.service' ]]
-echo 'Verified CLI, both languages, scope, filters, search, pinned actions and safe confirmation.'
+echo 'Verified CLI, both languages, scope, filters, search, pinned actions, keyboard access and safe confirmation.'

@@ -610,7 +610,7 @@ impl Desktop {
             let name = unit.name.clone();
             let scope = self.scope;
             let kind = unit.kind;
-            toolbar = toolbar.child(self.button(
+            let button = self.button(
                 id,
                 self.action_label(action),
                 Some(icon),
@@ -625,7 +625,14 @@ impl Desktop {
                         action,
                     });
                 },
-            ));
+            );
+            // Let GPUI activate on key release, after checking focus hasn't moved.
+            toolbar = toolbar.child(button.when(tone != Tone::Disabled, |button| {
+                button
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|el| el.border_color(self.colors.text))
+            }));
         }
         toolbar
     }
