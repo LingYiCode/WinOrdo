@@ -6,6 +6,8 @@ mod common;
 #[allow(dead_code)]
 #[path = "../ui/design.rs"]
 mod design;
+#[path = "../ui/feedback.rs"]
+mod feedback;
 mod view;
 
 use anyhow::Result;
@@ -113,8 +115,56 @@ fn preferences() -> (Option<PathBuf>, Preferences) {
 
 struct Change {
     scope: Scope,
+    kind: Kind,
     name: String,
     action: Action,
+}
+
+enum Feedback {
+    Applied(Change),
+    Failed(Change, String),
+    Settings(String),
+}
+
+#[derive(Default)]
+struct Results {
+    rows: Vec<usize>,
+    services: usize,
+    timers: usize,
+    failed: usize,
+}
+
+impl Results {
+    // Each count predicts the rows visible after choosing that filter. Search
+    // affects every count, while kind and failure constrain one another.
+    fn matching(units: &[Unit], filter: &Filter) -> Self {
+        let search = Filter {
+            query: filter.query.clone(),
+            ..Filter::default()
+        };
+        let mut result = Self::default();
+        for (index, unit) in units.iter().enumerate() {
+            if !search.matches(unit) {
+                continue;
+            }
+            let kind_matches = filter.kind.is_none_or(|kind| kind == unit.kind);
+            let failed = unit.active == "failed";
+            if kind_matches && failed {
+                result.failed += 1;
+            }
+            if filter.failed && !failed {
+                continue;
+            }
+            match unit.kind {
+                Kind::Service => result.services += 1,
+                Kind::Timer => result.timers += 1,
+            }
+            if kind_matches {
+                result.rows.push(index);
+            }
+        }
+        result
+    }
 }
 
 struct Desktop {
@@ -126,17 +176,21 @@ struct Desktop {
     scope: Scope,
     filter: Filter,
     units: Vec<Unit>,
-    rows: Vec<usize>,
+    results: Results,
     selected: Option<usize>,
+    hot_button: Option<&'static str>,
     scroll: UniformListScrollHandle,
     loading: bool,
     busy: bool,
     confirmation: Option<Change>,
+    dialog_focus: FocusHandle,
+    cancel_focus: FocusHandle,
+    confirm_focus: FocusHandle,
     generation: u64,
     detail_generation: u64,
-    detail: Option<String>,
+    detail: Option<Result<String, String>>,
     warning: String,
-    message: String,
+    feedback: Option<Feedback>,
     updated: Option<i64>,
 }
 
@@ -173,17 +227,21 @@ impl Desktop {
             scope: options.scope,
             filter: options.filter,
             units: Vec::new(),
-            rows: Vec::new(),
+            results: Results::default(),
             selected: None,
+            hot_button: None,
             scroll: UniformListScrollHandle::new(),
             loading: false,
             busy: false,
             confirmation: None,
+            dialog_focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle().tab_stop(true),
+            confirm_focus: cx.focus_handle().tab_stop(true),
             generation: 0,
             detail_generation: 0,
             detail: None,
             warning: String::new(),
-            message: String::new(),
+            feedback: None,
             updated: None,
         };
         this.theme(window, cx);
@@ -223,7 +281,7 @@ impl Desktop {
 
     fn localize(&self, window: &mut Window, cx: &mut Cx) {
         component::set_locale(self.t("zh-CN", "en"));
-        let hint = self.t("搜索名称或描述…", "Search names or descriptions…");
+        let hint = self.t("搜索名称或描述", "Search units");
         self.search
             .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
     }
@@ -232,23 +290,23 @@ impl Desktop {
         if let Some(dir) = &self.dir
             && let Err(error) = self.prefs.save(dir)
         {
-            self.message = format!(
-                "{} {error}",
-                self.t("无法保存偏好", "Preferences not saved")
-            );
+            self.feedback = Some(Feedback::Settings(error.to_string()));
         }
     }
 
     fn filter_rows(&mut self, cx: &mut Cx) {
-        self.rows = self
-            .units
-            .iter()
-            .enumerate()
-            .filter_map(|(i, unit)| self.filter.matches(unit).then_some(i))
-            .collect();
+        self.results = Results::matching(&self.units, &self.filter);
         self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
-        self.select(self.rows.first().copied(), cx);
+        self.select(self.results.rows.first().copied(), cx);
         cx.notify();
+    }
+
+    fn reset_filters(&mut self, window: &mut Window, cx: &mut Cx) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.filter = Filter::default();
+        self.focus.focus(window, cx);
+        self.filter_rows(cx);
     }
 
     fn selected_unit(&self) -> Option<&Unit> {
@@ -281,7 +339,7 @@ impl Desktop {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.detail_generation == generation {
-                    this.detail = Some(result.unwrap_or_else(|e| format!("{e:#}")));
+                    this.detail = Some(result.map_err(|e| format!("{e:#}")));
                     cx.notify();
                 }
             });
@@ -290,14 +348,14 @@ impl Desktop {
     }
 
     fn scope(&mut self, scope: Scope, cx: &mut Cx) {
-        if self.busy || self.scope == scope {
+        if self.busy || self.confirmation.is_some() || self.scope == scope {
             return;
         }
         self.scope = scope;
         self.units.clear();
-        self.rows.clear();
+        self.results = Results::default();
         self.warning.clear();
-        self.message.clear();
+        self.feedback = None;
         self.updated = None;
         self.select(None, cx);
         self.refresh(cx);
@@ -333,13 +391,17 @@ impl Desktop {
                         this.updated = None;
                     }
                 }
-                this.filter_rows(cx);
-                if let Some(name) = selected
-                    && let Some(row) = this.rows.iter().position(|&i| this.units[i].name == name)
-                {
-                    this.select(Some(this.rows[row]), cx);
-                    this.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
-                }
+                this.results = Results::matching(&this.units, &this.filter);
+                let row = selected
+                    .and_then(|name| {
+                        this.results
+                            .rows
+                            .iter()
+                            .position(|&i| this.units[i].name == name)
+                    })
+                    .unwrap_or(0);
+                this.select(this.results.rows.get(row).copied(), cx);
+                this.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
                 cx.notify();
             });
         })
@@ -347,10 +409,16 @@ impl Desktop {
         cx.notify();
     }
 
-    fn confirm(&mut self, cx: &mut Cx) {
+    fn cancel(&mut self, window: &mut Window, cx: &mut Cx) {
+        self.confirmation = None;
+        self.focus.focus(window, cx);
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Cx) {
         let Some(change) = self.confirmation.take() else {
             return;
         };
+        self.focus.focus(window, cx);
         if self.busy
             || self.loading
             || self.scope != change.scope
@@ -359,19 +427,18 @@ impl Desktop {
             return;
         }
         self.busy = true;
-        self.message.clear();
-        let task =
-            cx.background_spawn(
-                async move { linux::apply(change.scope, &change.name, change.action) },
-            );
+        self.feedback = None;
+        let task = cx.background_spawn(async move {
+            match linux::apply(change.scope, &change.name, change.action) {
+                Ok(()) => Feedback::Applied(change),
+                Err(error) => Feedback::Failed(change, format!("{error:#}")),
+            }
+        });
         cx.spawn(async move |weak, cx| {
-            let result = task.await;
+            let feedback = task.await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
-                this.message = match result {
-                    Ok(()) => this.t("操作完成", "Operation completed").into(),
-                    Err(e) => format!("{e:#}"),
-                };
+                this.feedback = Some(feedback);
                 this.refresh(cx);
                 cx.notify();
             });
@@ -383,10 +450,17 @@ impl Desktop {
     fn key(&mut self, e: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = &e.keystroke;
         if self.confirmation.is_some() {
-            if key.key == "escape" {
-                self.confirmation = None;
-                cx.notify();
+            match key.key.as_str() {
+                // The native focus trap handles Tab and Shift+Tab before key events.
+                "enter" | "space" if !e.is_held && self.confirm_focus.is_focused(window) => {
+                    self.confirm(window, cx)
+                }
+                "enter" | "space" if !e.is_held => self.cancel(window, cx),
+                "escape" => self.cancel(window, cx),
+                _ => {}
             }
+            window.prevent_default();
+            cx.notify();
             cx.stop_propagation();
             return;
         }
@@ -396,7 +470,7 @@ impl Desktop {
             }
             "q" if key.modifiers.control && !self.busy => window.remove_window(),
             "f5" if !self.loading && !self.busy => {
-                self.message.clear();
+                self.feedback = None;
                 self.refresh(cx);
             }
             "escape" => {
@@ -409,22 +483,101 @@ impl Desktop {
                 }
                 self.focus.focus(window, cx);
             }
-            "up" | "down" if !self.rows.is_empty() => {
+            "up" | "down" if !self.results.rows.is_empty() => {
                 let current = self
                     .selected
-                    .and_then(|idx| self.rows.iter().position(|&v| v == idx))
+                    .and_then(|idx| self.results.rows.iter().position(|&v| v == idx))
                     .unwrap_or(0);
                 let row = if key.key == "up" {
                     current.saturating_sub(1)
                 } else {
-                    (current + 1).min(self.rows.len() - 1)
+                    (current + 1).min(self.results.rows.len() - 1)
                 };
-                self.select(Some(self.rows[row]), cx);
+                self.select(Some(self.results.rows[row]), cx);
                 self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
             }
             _ => return,
         }
         window.prevent_default();
         cx.stop_propagation();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(name: &str, kind: Kind, active: &str) -> Unit {
+        Unit {
+            name: name.to_owned(),
+            description: "Daily backup".into(),
+            kind,
+            active: active.into(),
+            sub: "waiting".into(),
+            load: "loaded".into(),
+            enabled: "enabled".into(),
+            next: None,
+            last: None,
+            triggers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn inspector_only_hides_values_already_in_the_summary() {
+        let mut unit = example("backup.timer", Kind::Timer, "active");
+        unit.triggers.push("backup.service".into());
+        unit.next = Some(1_798_365_600);
+        assert!(view::repeated_field(&unit, "Id", "backup.timer"));
+        assert!(view::repeated_field(&unit, "Triggers", "backup.service"));
+        assert!(view::repeated_field(
+            &unit,
+            "NextElapseUSecRealtime",
+            "Sun 2026-12-27 10:00:00 UTC"
+        ));
+        assert!(!view::repeated_field(&unit, "Id", "real.timer"));
+        assert!(!view::repeated_field(&unit, "ActiveState", "failed"));
+        assert!(!view::repeated_field(&unit, "Requires", "backup.service"));
+        assert!(!view::repeated_field(
+            &unit,
+            "NextElapseUSecRealtime",
+            "Sun 2026-12-27 10:05:00 UTC"
+        ));
+    }
+
+    #[test]
+    fn filter_counts_predict_the_next_selection_with_a_search() {
+        let units = [
+            example("alpha.service", Kind::Service, "active"),
+            example("alpha.timer", Kind::Timer, "failed"),
+            example("beta.service", Kind::Service, "failed"),
+        ];
+        for kind in [None, Some(Kind::Service), Some(Kind::Timer)] {
+            for failed in [false, true] {
+                for query in ["", "alpha", "backup", "missing"] {
+                    let filter = Filter {
+                        kind,
+                        failed,
+                        query: query.into(),
+                    };
+                    let result = Results::matching(&units, &filter);
+                    let matching = |kind, failed| {
+                        let f = Filter {
+                            kind,
+                            failed,
+                            query: query.into(),
+                        };
+                        units
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, unit)| f.matches(unit).then_some(i))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(result.rows, matching(kind, failed));
+                    assert_eq!(result.services, matching(Some(Kind::Service), failed).len());
+                    assert_eq!(result.timers, matching(Some(Kind::Timer), failed).len());
+                    assert_eq!(result.failed, matching(kind, true).len());
+                }
+            }
+        }
     }
 }

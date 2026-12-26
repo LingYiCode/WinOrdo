@@ -1,10 +1,11 @@
 use super::*;
-use gpui::{Hsla, SharedString, Stateful, rgb, uniform_list};
+use gpui::{Focusable, Hsla, SharedString, Stateful, rgb, uniform_list};
 use gpui_kit::{
     assets::IconName as I,
     component::{
         input::Input,
         scroll::{ScrollableElement, Scrollbar},
+        tooltip::Tooltip,
     },
 };
 use winordo::model::timestamp;
@@ -15,6 +16,11 @@ gpui_kit::assets::icon_assets!(
         Server,
         Timer,
         Monitor,
+        UserRound,
+        RefreshCw,
+        Moon,
+        Sun,
+        X,
         CircleAlert,
         CirclePlay,
         CircleStop,
@@ -48,20 +54,38 @@ impl gpui::AssetSource for Assets {
 #[derive(Clone, Copy, PartialEq)]
 enum Tone {
     Normal,
+    Quiet,
     Selected,
     Primary,
     Danger,
     Disabled,
 }
 
-fn toggle(active: bool) -> Tone {
-    if active { Tone::Selected } else { Tone::Normal }
-}
-
 fn kind_icon(kind: Kind) -> I {
     match kind {
         Kind::Service => I::Server,
         Kind::Timer => I::Timer,
+    }
+}
+
+// Only hide values already shown in the header or summary. A different Id
+// can be a resolved alias, and systemd may have changed since the last scan.
+pub(super) fn repeated_field(unit: &Unit, key: &str, value: &str) -> bool {
+    let same_time = |time: Option<i64>| {
+        time.and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            .is_some_and(|date| date.format("%a %F %T UTC").to_string() == value)
+    };
+    match key {
+        "Id" | "Names" => unit.name == value,
+        "Description" => unit.description == value,
+        "LoadState" => unit.load == value,
+        "ActiveState" => unit.active == value,
+        "SubState" => unit.sub == value,
+        "UnitFileState" => unit.enabled == value,
+        "Triggers" | "Unit" if unit.kind == Kind::Timer => unit.triggers.join(" ") == value,
+        "LastTriggerUSec" => same_time(unit.last),
+        "NextElapseUSecRealtime" => same_time(unit.next),
+        _ => false,
     }
 }
 
@@ -84,13 +108,17 @@ impl Desktop {
                 c.bad.alpha(0.3),
                 c.bad.alpha(0.17),
             ),
-            Tone::Selected => (c.tint, c.accent, c.tint, c.highlight),
+            Tone::Selected => (c.surface, c.accent, c.line, c.surface),
+            Tone::Quiet => (c.surface.alpha(0.), c.muted, c.line.alpha(0.), c.hover),
             Tone::Normal => (c.surface, c.text, c.line, c.hover),
             Tone::Disabled => (c.bg, c.subtle, c.line, c.bg),
         };
         let label: SharedString = label.into();
         line()
             .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .relative()
             .flex_shrink_0()
             .justify_center()
             .h(px(design::CONTROL_HEIGHT))
@@ -100,19 +128,31 @@ impl Desktop {
             .bg(bg)
             .border_1()
             .border_color(border)
-            .when_some(symbol, |s, glyph| {
-                s.child(icon(glyph, design::BUTTON_ICON_SIZE, fg))
-            })
-            .child(text(label, design::CONTROL_FONT_SIZE, fg).whitespace_nowrap())
             .when(tone != Tone::Disabled, |s| {
                 s.cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
+                        if *inside {
+                            s.hot_button = Some(id);
+                        } else if s.hot_button == Some(id) {
+                            s.hot_button = None;
+                        }
+                        cx.notify();
+                    }))
+                    .active(move |s| s.bg(hover).border_color(fg.alpha(0.45)).opacity(0.87))
+                    .child(feedback::ButtonTint {
+                        color: hover,
+                        hot: self.hot_button == Some(id),
+                    })
                     .on_click(cx.listener(move |s, _, window, cx| {
                         cx.stop_propagation();
                         click(s, window, cx);
                         cx.notify();
                     }))
             })
+            .when_some(symbol, |s, glyph| {
+                s.child(icon(glyph, design::BUTTON_ICON_SIZE, fg))
+            })
+            .child(text(label, design::CONTROL_FONT_SIZE, fg).whitespace_nowrap())
     }
 
     fn frame(&self) -> Div {
@@ -126,10 +166,10 @@ impl Desktop {
 
     fn header(&self, cx: &Cx) -> TitleBar {
         let c = self.colors;
-        let theme = match self.prefs.theme {
-            Theme::System => self.t("跟随系统", "System theme"),
-            Theme::Light => self.t("浅色", "Light"),
-            Theme::Dark => self.t("深色", "Dark"),
+        let (theme, symbol) = match self.prefs.theme {
+            Theme::System => (self.t("跟随系统", "System theme"), I::Monitor),
+            Theme::Light => (self.t("浅色", "Light"), I::Sun),
+            Theme::Dark => (self.t("深色", "Dark"), I::Moon),
         };
         TitleBar::new()
             .h(px(design::TITLE_BAR_HEIGHT))
@@ -144,8 +184,13 @@ impl Desktop {
                     .child(strong("WinOrdo", 17., c.text))
                     .child(text("systemd", design::BODY, c.subtle))
                     .child(spacer())
-                    .child(
-                        self.button("theme", theme, None, Tone::Normal, cx, |s, w, cx| {
+                    .child(self.button(
+                        "theme",
+                        theme,
+                        Some(symbol),
+                        Tone::Quiet,
+                        cx,
+                        |s, w, cx| {
                             s.prefs.theme = match s.prefs.theme {
                                 Theme::System => Theme::Dark,
                                 Theme::Dark => Theme::Light,
@@ -153,13 +198,13 @@ impl Desktop {
                             };
                             s.theme(w, cx);
                             s.save();
-                        }),
-                    )
+                        },
+                    ))
                     .child(self.button(
                         "language",
-                        self.t("English", "ZH"),
+                        self.t("English", "简体中文"),
                         None,
-                        Tone::Normal,
+                        Tone::Quiet,
                         cx,
                         |s, w, cx| {
                             s.prefs.language = if s.prefs.language == Language::Zh {
@@ -176,10 +221,42 @@ impl Desktop {
 
     fn toolbar(&self, cx: &Cx) -> Div {
         let c = self.colors;
-        let locked = self.busy || self.loading;
+        let mut scopes = line()
+            .p(px(2.))
+            .rounded(px(design::RADIUS_CONTROL + 2.))
+            .bg(c.line.alpha(0.52));
+        for (scope, id, label, glyph) in [
+            (
+                Scope::System,
+                "system",
+                self.t("系统", "System"),
+                I::Monitor,
+            ),
+            (
+                Scope::User,
+                "user",
+                self.t("当前用户", "Current user"),
+                I::UserRound,
+            ),
+        ] {
+            let tone = if scope == self.scope {
+                Tone::Selected
+            } else if self.busy {
+                Tone::Disabled
+            } else {
+                Tone::Quiet
+            };
+            scopes =
+                scopes.child(
+                    self.button(id, label, Some(glyph), tone, cx, move |s, w, cx| {
+                        s.focus.focus(w, cx);
+                        s.scope(scope, cx);
+                    }),
+                );
+        }
         line()
             .w_full()
-            .gap_2()
+            .gap_3()
             .flex_shrink_0()
             .child(strong(
                 self.t("服务与定时器", "Services & timers"),
@@ -187,22 +264,7 @@ impl Desktop {
                 c.text,
             ))
             .child(spacer())
-            .child(self.button(
-                "system",
-                self.t("系统", "System"),
-                Some(I::Monitor),
-                toggle(self.scope == Scope::System),
-                cx,
-                |s, _, cx| s.scope(Scope::System, cx),
-            ))
-            .child(self.button(
-                "user",
-                self.t("当前用户", "User"),
-                None,
-                toggle(self.scope == Scope::User),
-                cx,
-                |s, _, cx| s.scope(Scope::User, cx),
-            ))
+            .child(scopes)
             .child(self.button(
                 "refresh",
                 if self.loading {
@@ -210,74 +272,106 @@ impl Desktop {
                 } else {
                     self.t("刷新  F5", "Refresh  F5")
                 },
-                None,
-                if locked {
+                Some(I::RefreshCw),
+                if self.busy || self.loading {
                     Tone::Disabled
                 } else {
-                    Tone::Primary
+                    Tone::Normal
                 },
                 cx,
                 |s, _, cx| {
-                    s.message.clear();
+                    s.feedback = None;
                     s.refresh(cx);
                 },
             ))
     }
 
-    fn filters(&self, cx: &Cx) -> Div {
+    fn filters(&self, window: &Window, cx: &Cx) -> Div {
         let c = self.colors;
+        let r = &self.results;
         let mut bar = line().gap_2().w_full().flex_shrink_0();
-        for (kind, id, label) in [
-            (None, "all", self.t("全部", "All")),
-            (Some(Kind::Service), "services", self.t("服务", "Services")),
-            (Some(Kind::Timer), "timers", self.t("定时器", "Timers")),
+        for (kind, id, label, count) in [
+            (None, "all", self.t("全部", "All"), r.services + r.timers),
+            (
+                Some(Kind::Service),
+                "services",
+                self.t("服务", "Services"),
+                r.services,
+            ),
+            (
+                Some(Kind::Timer),
+                "timers",
+                self.t("定时器", "Timers"),
+                r.timers,
+            ),
         ] {
-            let total = self
-                .units
-                .iter()
-                .filter(|u| kind.is_none_or(|k| u.kind == k))
-                .count();
-            bar = bar.child(self.button(
-                id,
-                format!("{label}  {total}"),
-                kind.map(kind_icon),
-                toggle(self.filter.kind == kind),
+            let active = self.filter.kind == kind;
+            let ink = if active { c.accent } else { c.muted };
+            bar = bar.child(
+                line()
+                    .id(id)
+                    .h(px(design::SEARCH_HEIGHT))
+                    .flex_shrink_0()
+                    .gap(px(6.))
+                    .px_2()
+                    .cursor_pointer()
+                    .border_b_2()
+                    .border_color(if active { c.accent } else { c.bg.alpha(0.) })
+                    .hover(move |el| el.bg(c.hover))
+                    .active(|el| el.opacity(0.75))
+                    .child(strong(label, design::CONTROL_FONT_SIZE, ink))
+                    .child(
+                        text(count.to_string(), design::CAPTION, ink)
+                            .font_features(design::tabular()),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.focus.focus(w, cx);
+                        if s.filter.kind != kind {
+                            s.filter.kind = kind;
+                            s.filter_rows(cx);
+                        }
+                    })),
+            );
+        }
+        let editing = self.search.focus_handle(cx).is_focused(window);
+        bar.child(div().h(px(17.)).w(px(1.)).bg(c.line))
+            .child(self.button(
+                "failed",
+                format!("{}  {}", self.t("仅失败", "Failed only"), r.failed),
+                Some(I::CircleAlert),
+                if self.filter.failed {
+                    Tone::Danger
+                } else {
+                    Tone::Quiet
+                },
                 cx,
-                move |s, _, cx| {
-                    s.filter.kind = kind;
+                |s, w, cx| {
+                    s.focus.focus(w, cx);
+                    s.filter.failed = !s.filter.failed;
                     s.filter_rows(cx);
                 },
-            ));
-        }
-        let failed = self.units.iter().filter(|u| u.active == "failed").count();
-        bar.child(self.button(
-            "failed",
-            format!("{}  {failed}", self.t("仅失败", "Failed only")),
-            Some(I::CircleAlert),
-            toggle(self.filter.failed),
-            cx,
-            |s, _, cx| {
-                s.filter.failed = !s.filter.failed;
-                s.filter_rows(cx);
-            },
-        ))
-        .child(spacer())
-        .child(
-            line()
-                .w(px(305.))
-                .h(px(design::SEARCH_HEIGHT))
-                .rounded(px(design::RADIUS_CONTROL))
-                .border_1()
-                .border_color(c.line)
-                .bg(c.surface)
-                .child(
-                    Input::new(&self.search)
-                        .appearance(false)
-                        .cleanable(true)
-                        .prefix(icon(I::Search, 16., c.muted))
-                        .suffix(text("Ctrl+F", design::CAPTION, c.muted).whitespace_nowrap()),
-                ),
-        )
+            ))
+            .child(spacer())
+            .child(
+                line()
+                    .w(px(300.))
+                    .h(px(design::SEARCH_HEIGHT))
+                    .rounded(px(design::RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(if editing { c.accent } else { c.line })
+                    .bg(c.surface)
+                    .child(
+                        Input::new(&self.search)
+                            .appearance(false)
+                            .cleanable(true)
+                            .prefix(icon(I::Search, 16., c.muted))
+                            .when(!editing && self.filter.query.is_empty(), |input| {
+                                input.suffix(
+                                    text("Ctrl+F", design::CAPTION, c.subtle).whitespace_nowrap(),
+                                )
+                            }),
+                    ),
+            )
     }
 
     fn state_color(&self, unit: &Unit) -> Hsla {
@@ -293,25 +387,36 @@ impl Desktop {
 
     fn state_label(&self, unit: &Unit) -> String {
         match unit.active.as_str() {
+            "active" => self.t("已激活", "Active").into(),
+            "inactive" => self.t("未激活", "Inactive").into(),
+            "failed" => self.t("失败", "Failed").into(),
+            "activating" => self.t("启动中", "Starting").into(),
+            "deactivating" => self.t("停止中", "Stopping").into(),
+            "reloading" => self.t("重新加载中", "Reloading").into(),
             "unknown" if unit.load == "unloaded" => self.t("未加载", "Unloaded").into(),
             "unknown" => self.t("未知", "Unknown").into(),
             _ => unit.active.clone(),
         }
     }
 
-    fn row(&self, position: usize, cx: &Cx) -> Stateful<Div> {
-        let id = self.rows[position];
+    fn row(&self, position: usize, short: bool, cx: &Cx) -> Stateful<Div> {
+        let id = self.results.rows[position];
         let unit = &self.units[id];
         let c = self.colors;
         let active = self.selected == Some(id);
-        let color = if active {
+        let color = if active { c.accent } else { c.text };
+        let glyph = if active {
             c.accent
         } else if unit.kind == Kind::Timer {
             c.violet
         } else {
-            c.text
+            c.subtle
         };
-        let secondary = if unit.kind == Kind::Timer && unit.next.is_some() {
+        let state = self.state_color(unit);
+        let secondary = if unit.kind == Kind::Timer
+            && unit.next.is_some()
+            && (self.filter.query.is_empty() || unit.description.is_empty())
+        {
             format!(
                 "{}  {}",
                 self.t("下次", "Next"),
@@ -324,19 +429,37 @@ impl Desktop {
         };
         line()
             .id(("unit", id))
+            .relative()
             .w_full()
-            .h(px(design::ROW_HEIGHT))
+            .h(px(if short {
+                design::ROW_DENSE
+            } else {
+                design::ROW_HEIGHT
+            }))
             .px_3()
             .gap_3()
             .cursor_pointer()
-            .when(active, |s| s.bg(c.tint))
+            .when(active, |s| {
+                s.bg(c.tint).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(7.))
+                        .bottom(px(7.))
+                        .w(px(3.))
+                        .rounded_full()
+                        .bg(c.accent),
+                )
+            })
             .when(!active, |s| s.hover(move |s| s.bg(c.hover)))
-            .child(icon(kind_icon(unit.kind), 18., color))
+            .active(|s| s.bg(c.highlight))
+            .child(icon(kind_icon(unit.kind), 17., glyph))
             .child(
                 stack()
                     .flex_1()
                     .child(
                         c.matched_text(unit.name.clone(), &self.filter.query, design::BODY, color)
+                            .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
                             .truncate(),
                     )
                     .child(
@@ -344,18 +467,24 @@ impl Desktop {
                             .truncate(),
                     ),
             )
-            .child(pill(self.state_label(unit), self.state_color(unit)))
+            .child(
+                line()
+                    .gap(px(6.))
+                    .flex_shrink_0()
+                    .child(dot(state))
+                    .child(text(self.state_label(unit), design::CAPTION, state)),
+            )
             .on_click(cx.listener(move |s, _, w, cx| {
                 s.focus.focus(w, cx);
                 s.select(Some(id), cx);
             }))
     }
 
-    fn listing(&self, cx: &Cx) -> Div {
+    fn listing(&self, short: bool, cx: &Cx) -> Div {
         let c = self.colors;
         let table = self.frame().flex_1().child(
             line()
-                .h(px(39.))
+                .h(px(34.))
                 .px_3()
                 .flex_shrink_0()
                 .bg(c.nav)
@@ -373,7 +502,7 @@ impl Desktop {
                     c.muted,
                 )),
         );
-        if self.rows.is_empty() {
+        if self.results.rows.is_empty() {
             let note = if self.loading {
                 self.t("读取中…", "Loading…")
             } else if !self.warning.is_empty() && self.units.is_empty() {
@@ -381,14 +510,32 @@ impl Desktop {
                     "无法读取 systemd，检查右侧提示。",
                     "Cannot read systemd. See the details panel.",
                 )
+            } else if self.filter.failed && self.filter.query.is_empty() {
+                self.t("当前范围内没有匹配的失败项", "No failed units in this view")
             } else {
                 self.t("没有匹配项", "No matching units")
             };
-            return table.child(stack().flex_1().justify_center().items_center().child(text(
-                note,
-                design::BODY,
-                c.muted,
-            )));
+            return table.child(
+                stack()
+                    .flex_1()
+                    .justify_center()
+                    .items_center()
+                    .gap_3()
+                    .child(text(note, design::BODY, c.muted))
+                    .when(
+                        !self.loading && !self.units.is_empty() && self.filter != Filter::default(),
+                        |s| {
+                            s.child(self.button(
+                                "reset",
+                                self.t("清除筛选", "Clear filters"),
+                                None,
+                                Tone::Normal,
+                                cx,
+                                Self::reset_filters,
+                            ))
+                        },
+                    ),
+            );
         }
         table.child(
             div()
@@ -398,9 +545,9 @@ impl Desktop {
                 .child(
                     uniform_list(
                         "units",
-                        self.rows.len(),
+                        self.results.rows.len(),
                         cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|i| s.row(i, cx)).collect::<Vec<_>>()
+                            range.map(|i| s.row(i, short, cx)).collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(&self.scroll)
@@ -421,7 +568,7 @@ impl Desktop {
     }
 
     fn commands(&self, unit: &Unit, cx: &Cx) -> Div {
-        let mut toolbar = line().gap_2().flex_shrink_0();
+        let mut toolbar = line().gap(px(6.)).flex_shrink_0();
         if unit.name.ends_with("@.service")
             || unit.name.ends_with("@.timer")
             || matches!(unit.enabled.as_str(), "alias" | "masked" | "masked-runtime")
@@ -455,11 +602,14 @@ impl Desktop {
                 Tone::Disabled
             } else if action == Action::Stop {
                 Tone::Danger
+            } else if action == Action::Start {
+                Tone::Primary
             } else {
                 Tone::Normal
             };
             let name = unit.name.clone();
             let scope = self.scope;
+            let kind = unit.kind;
             toolbar = toolbar.child(self.button(
                 id,
                 self.action_label(action),
@@ -467,9 +617,10 @@ impl Desktop {
                 tone,
                 cx,
                 move |s, w, cx| {
-                    s.focus.focus(w, cx);
+                    s.cancel_focus.focus(w, cx);
                     s.confirmation = Some(Change {
                         scope,
+                        kind,
                         name: name.clone(),
                         action,
                     });
@@ -479,120 +630,285 @@ impl Desktop {
         toolbar
     }
 
+    fn property(&self, label: &str, value: impl Into<SharedString>) -> Div {
+        let c = self.colors;
+        line()
+            .items_start()
+            .flex_shrink_0()
+            .gap_2()
+            .child(
+                text(label.to_owned(), design::CONTROL_FONT_SIZE, c.muted)
+                    .w(px(101.))
+                    .flex_shrink_0(),
+            )
+            .child(
+                text(value, design::CONTROL_FONT_SIZE, c.text)
+                    .font_features(design::tabular())
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal(),
+            )
+    }
+
+    fn summary(&self, unit: &Unit) -> Div {
+        let c = self.colors;
+        let state = if unit.sub == unit.active || unit.sub == "unknown" {
+            unit.active.clone()
+        } else {
+            format!("{} · {}", unit.active, unit.sub)
+        };
+        let mut info = stack()
+            .flex_shrink_0()
+            .gap_2()
+            .child(
+                line()
+                    .gap_2()
+                    .child(
+                        text(
+                            self.t("运行状态", "State"),
+                            design::CONTROL_FONT_SIZE,
+                            c.muted,
+                        )
+                        .w(px(101.))
+                        .flex_shrink_0(),
+                    )
+                    .child(pill(state, self.state_color(unit))),
+            )
+            .child(self.property(self.t("单元文件", "Unit file"), unit.enabled.clone()))
+            .child(self.property(self.t("加载状态", "Load state"), unit.load.clone()));
+        if unit.kind == Kind::Timer {
+            info = info
+                .child(self.property(
+                    self.t("下次触发", "Next trigger"),
+                    timestamp(unit.next, "%F %T"),
+                ))
+                .child(self.property(
+                    self.t("上次触发", "Last trigger"),
+                    timestamp(unit.last, "%F %T"),
+                ))
+                .when(!unit.triggers.is_empty(), |el| {
+                    el.child(
+                        self.property(self.t("触发单元", "Triggers"), unit.triggers.join(", ")),
+                    )
+                });
+        }
+        info
+    }
+
+    fn properties(&self, unit: &Unit) -> Div {
+        let c = self.colors;
+        let mut fields = stack().flex_shrink_0().gap_2();
+        let details = match &self.detail {
+            None => {
+                return fields.child(text(
+                    self.t("正在读取属性…", "Loading properties…"),
+                    design::CAPTION,
+                    c.subtle,
+                ));
+            }
+            Some(Err(error)) => return fields.child(self.notice(error.clone(), c.warn)),
+            Some(Ok(details)) => details,
+        };
+        let mut heading = false;
+        for item in details.lines().filter(|line| !line.is_empty()) {
+            let Some((key, value)) = item.split_once('=') else {
+                fields = fields.child(text(item.to_owned(), design::CONTROL_FONT_SIZE, c.muted));
+                continue;
+            };
+            if repeated_field(unit, key, value) {
+                continue;
+            }
+            if !heading {
+                fields = fields.child(
+                    strong(
+                        self.t("更多属性", "More properties"),
+                        design::CONTROL_FONT_SIZE,
+                        c.text,
+                    )
+                    .border_t_1()
+                    .border_color(c.line)
+                    .pt_3(),
+                );
+                heading = true;
+            }
+            let label = match key {
+                "Result" => self.t("执行结果", "Result"),
+                "MainPID" => self.t("主进程 ID", "Main PID"),
+                "ActiveEnterTimestamp" => self.t("激活时间", "Active since"),
+                "StateChangeTimestamp" => self.t("状态变更", "Last change"),
+                "FragmentPath" => self.t("文件路径", "File path"),
+                "DropInPaths" => self.t("附加配置", "Drop-ins"),
+                "Names" => self.t("名称与别名", "Names"),
+                "Description" => self.t("描述", "Description"),
+                "TriggeredBy" => self.t("触发来源", "Triggered by"),
+                "LastTriggerUSec" => self.t("上次触发", "Last trigger"),
+                "NextElapseUSecRealtime" => self.t("下次触发", "Next trigger"),
+                _ => key,
+            };
+            fields = fields.child(self.property(label, value.to_owned()));
+        }
+        fields
+    }
+
+    fn notice(&self, message: String, color: Hsla) -> Div {
+        text(message, design::CONTROL_FONT_SIZE, color)
+            .p_2()
+            .rounded(px(design::RADIUS_CONTROL))
+            .bg(color.alpha(0.085))
+            .flex_shrink_0()
+    }
+
+    fn feedback(&self, feedback: &Feedback, cx: &Cx) -> Div {
+        let c = self.colors;
+        let (change, outcome, error) = match feedback {
+            Feedback::Applied(change) => (Some(change), self.t("已完成", "Completed"), None),
+            Feedback::Failed(change, error) => (
+                Some(change),
+                self.t("操作失败", "Action failed"),
+                Some(error),
+            ),
+            Feedback::Settings(error) => (
+                None,
+                self.t("无法保存偏好", "Preferences not saved"),
+                Some(error),
+            ),
+        };
+        let color = if error.is_some() { c.bad } else { c.good };
+        let message = match change {
+            Some(change) => format!(
+                "{outcome} · {}  {}",
+                self.action_label(change.action),
+                change.name
+            ),
+            None => outcome.to_string(),
+        };
+        stack()
+            .flex_shrink_0()
+            .gap_1()
+            .p_2()
+            .bg(color.alpha(0.085))
+            .rounded(px(design::RADIUS_CONTROL))
+            .child(
+                line()
+                    .gap_2()
+                    .child(
+                        strong(message, design::CONTROL_FONT_SIZE, color)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        line()
+                            .id("dismiss-feedback")
+                            .justify_center()
+                            .flex_shrink_0()
+                            .size(px(24.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(move |el| el.bg(color.alpha(0.12)))
+                            .child(icon(I::X, 15., color))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.feedback = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when_some(error, |s, error| {
+                s.child(text(error.clone(), design::CONTROL_FONT_SIZE, c.text))
+            })
+    }
+
     fn inspector(&self, width: f32, cx: &Cx) -> Div {
         let c = self.colors;
-        let mut body = stack().gap_3().px_4().py_4();
-        if !self.message.is_empty() {
-            body = body.child(
-                text(self.message.clone(), design::CONTROL_FONT_SIZE, c.text)
-                    .p_2()
-                    .rounded(px(design::RADIUS_CONTROL))
-                    .bg(c.tint)
-                    .flex_shrink_0(),
-            );
+        let mut panel = self.frame().w(px(width)).flex_shrink_0();
+        let mut body = stack().flex_1().gap_3().p_4();
+        if let Some(feedback) = &self.feedback {
+            body = body.child(self.feedback(feedback, cx));
         }
         if !self.warning.is_empty() {
-            body = body.child(
-                text(self.warning.clone(), design::CONTROL_FONT_SIZE, c.warn)
-                    .p_2()
-                    .rounded(px(design::RADIUS_CONTROL))
-                    .bg(c.warn.alpha(0.09))
-                    .flex_shrink_0(),
-            );
+            body = body.child(self.notice(self.warning.clone(), c.warn));
         }
         if let Some(unit) = self.selected_unit() {
-            body = body
-                .child(
-                    line()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(icon(kind_icon(unit.kind), 18., c.accent))
-                        .child(strong(unit.name.clone(), 16., c.text).truncate().flex_1()),
-                )
-                .when(!unit.description.is_empty(), |v| {
-                    v.child(text(unit.description.clone(), design::BODY, c.muted).flex_shrink_0())
-                })
-                .child(self.commands(unit, cx));
-            let mut fields = vec![
-                (
-                    self.t("运行状态", "State"),
-                    format!("{} · {}", self.state_label(unit), unit.sub),
-                ),
-                (self.t("单元文件", "Unit file"), unit.enabled.clone()),
-                (self.t("加载状态", "Load state"), unit.load.clone()),
-            ];
-            if unit.kind == Kind::Timer {
-                fields.extend([
-                    (
-                        self.t("下次触发", "Next trigger"),
-                        timestamp(unit.next, "%F %T"),
-                    ),
-                    (
-                        self.t("上次触发", "Last trigger"),
-                        timestamp(unit.last, "%F %T"),
-                    ),
-                ]);
-                if !unit.triggers.is_empty() {
-                    fields.push((self.t("触发单元", "Triggers"), unit.triggers.join(", ")));
-                }
-            }
-            let mut info = stack()
-                .flex_shrink_0()
-                .gap_2()
-                .p_3()
-                .bg(c.nav)
-                .rounded(px(design::RADIUS_CONTROL));
-            for (label, value) in fields {
-                info = info.child(
-                    line()
-                        .gap_2()
-                        .child(text(label, design::CONTROL_FONT_SIZE, c.muted))
-                        .child(spacer())
-                        .child(text(value, design::CONTROL_FONT_SIZE, c.text).truncate()),
-                );
-            }
-            body = body.child(info).child(
-                strong(self.t("单元详情", "Unit details"), design::BODY, c.text).flex_shrink_0(),
-            );
-            if let Some(detail) = self.detail.as_ref() {
-                for item in detail.lines() {
-                    body = body.child(if let Some((key, value)) = item.split_once('=') {
+            let hint = format!("{}\n{}", unit.name, unit.description);
+            // Keep the target and its actions in view when reading long dependency lists.
+            panel = panel.child(
+                stack()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(c.line)
+                    .child(
                         stack()
-                            .flex_shrink_0()
-                            .child(text(key.to_string(), design::CAPTION, c.subtle))
-                            .child(text(value.to_string(), design::CONTROL_FONT_SIZE, c.text))
-                    } else {
-                        text(item.to_string(), design::CONTROL_FONT_SIZE, c.muted).flex_shrink_0()
-                    });
-                }
-            } else {
-                body = body.child(text(self.t("读取中…", "Loading…"), design::BODY, c.muted));
-            }
+                            .id("unit-title")
+                            .gap_1()
+                            .child(
+                                line()
+                                    .gap_2()
+                                    .child(icon(kind_icon(unit.kind), 17., c.accent))
+                                    .child(
+                                        strong(unit.name.clone(), 16., c.text).truncate().flex_1(),
+                                    ),
+                            )
+                            .when(!unit.description.is_empty(), |s| {
+                                s.child(
+                                    text(
+                                        unit.description.clone(),
+                                        design::CONTROL_FONT_SIZE,
+                                        c.muted,
+                                    )
+                                    .truncate(),
+                                )
+                            })
+                            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                    )
+                    .child(self.commands(unit, cx)),
+            );
+            body = body.child(self.summary(unit)).child(self.properties(unit));
         } else if self.warning.is_empty() {
             body = body.child(text(
-                self.t("选择单元查看详情", "Select a unit to see details"),
+                if self.loading {
+                    self.t("正在读取 systemd…", "Reading systemd…")
+                } else {
+                    self.t("选择单元查看详情", "Select a unit to see details")
+                },
                 design::BODY,
                 c.muted,
             ));
         }
-        self.frame().w(px(width)).flex_shrink_0().child(
-            // The scrollbar owns the offset. A new selection must start at its title.
-            body.overflow_y_scrollbar()
-                .id(("inspector", self.detail_generation)),
-        )
+        let details = body
+            .overflow_y_scrollbar()
+            .id(("inspector", self.detail_generation));
+        if let Some(unit) = self.selected_unit() {
+            panel.child(feedback::reveal(
+                SharedString::from(unit.name.clone()),
+                details,
+                4.,
+            ))
+        } else {
+            panel.child(details)
+        }
     }
 
     fn confirmation(&self, change: &Change, cx: &Cx) -> Div {
         let c = self.colors;
-        let title = format!("{}  {}", self.action_label(change.action), change.name);
+        let action = self.action_label(change.action);
+        let label = match change.kind {
+            Kind::Service => format!("{action}{}", self.t("服务", " service")),
+            Kind::Timer => format!("{action}{}", self.t("定时器", " timer")),
+        };
+        let title = format!("{label}{}", self.t("？", "?"));
         let scope = match change.scope {
             Scope::User => self.t("当前用户 · systemd", "Current user · systemd"),
             Scope::System => self.t("系统 · 影响所有用户", "System · affects all users"),
         };
         let explanation = match change.action {
-            Action::Enable | Action::Disable => self.t(
-                "更改单元的启用状态。关联单元也可能受影响。本次操作不会立即启动或停止单元。",
-                "Change enablement, including any linked units. This does not start or stop the unit now."),
+            Action::Enable => self.t(
+                "持久启用此单元。关联单元也可能被启用，此操作不会立即启动它们。",
+                "Enable this unit and any linked units persistently without starting them now."),
+            Action::Disable => self.t(
+                "取消此单元的持久启用状态。关联单元也可能被禁用，正在运行的单元不会停止。",
+                "Disable this unit and any linked units persistently. Running units will keep running."),
             Action::Start => self.t("启动此单元，systemd 也可能启动相关依赖。", "Start this unit. systemd may also start its dependencies."),
             Action::Stop | Action::Restart => self.t(
                 "操作可能中断正在进行的工作，也可能影响依赖此单元的服务。",
@@ -605,13 +921,25 @@ impl Desktop {
             .bg(gpui::rgba(0x0e15256b))
             .items_center()
             .justify_center()
-            .child(
+            .child(feedback::reveal(
+                "confirm-entry",
                 self.frame()
                     .w(px(467.))
                     .p_5()
                     .gap_3()
                     .child(strong(title, 17., c.text))
-                    .child(text(scope, design::BODY, c.accent))
+                    .child(
+                        stack()
+                            .p_3()
+                            .gap_1()
+                            .rounded(px(design::RADIUS_CONTROL))
+                            .bg(c.nav)
+                            .child(text(scope, design::CONTROL_FONT_SIZE, c.accent))
+                            .child(
+                                strong(change.name.clone(), design::BODY, c.text)
+                                    .whitespace_normal(),
+                            ),
+                    )
                     .child(text(explanation, design::BODY, c.muted))
                     .child(text(
                         self.t(
@@ -625,24 +953,39 @@ impl Desktop {
                         line()
                             .gap_2()
                             .justify_end()
-                            .child(self.button(
-                                "cancel",
-                                self.t("取消", "Cancel"),
-                                None,
-                                Tone::Normal,
-                                cx,
-                                |s, _, _| s.confirmation = None,
-                            ))
-                            .child(self.button(
-                                "confirm",
-                                self.t("确认操作", "Confirm"),
-                                None,
-                                Tone::Primary,
-                                cx,
-                                |s, _, cx| s.confirm(cx),
-                            )),
+                            .child(
+                                self.button(
+                                    "cancel",
+                                    self.t("取消", "Cancel"),
+                                    None,
+                                    Tone::Normal,
+                                    cx,
+                                    Self::cancel,
+                                )
+                                .track_focus(&self.cancel_focus)
+                                .tab_stop(true)
+                                .focus(move |el| el.border_color(c.accent)),
+                            )
+                            .child(
+                                self.button(
+                                    "confirm",
+                                    label,
+                                    None,
+                                    if matches!(change.action, Action::Stop | Action::Disable) {
+                                        Tone::Danger
+                                    } else {
+                                        Tone::Primary
+                                    },
+                                    cx,
+                                    Self::confirm,
+                                )
+                                .track_focus(&self.confirm_focus)
+                                .tab_stop(true)
+                                .focus(move |el| el.border_color(c.text)),
+                            ),
                     ),
-            )
+                5.,
+            ))
     }
 }
 
@@ -663,12 +1006,23 @@ impl Render for Desktop {
         } else if self.loading {
             self.t("正在读取 systemd…", "Reading systemd…").to_string()
         } else {
-            format!(
-                "{} {}  ·  {}",
-                self.rows.len(),
-                self.t("项", "units"),
-                timestamp(self.updated, "%T")
-            )
+            let count = self.results.rows.len();
+            let total = self.units.len();
+            let count = if count == total {
+                total.to_string()
+            } else {
+                format!("{count} / {total}")
+            };
+            match self.updated {
+                Some(at) => format!(
+                    "{} {}   ·   {} {}",
+                    count,
+                    self.t("项", "units"),
+                    self.t("刷新于", "Updated"),
+                    timestamp(Some(at), "%T")
+                ),
+                None => self.t("无法读取 systemd", "Cannot read systemd").to_owned(),
+            }
         };
         stack()
             .size_full()
@@ -687,14 +1041,15 @@ impl Render for Desktop {
                     .pb(px(design::PAGE_PADDING_BOTTOM))
                     .gap(px(spacing.gap))
                     .child(self.toolbar(cx))
-                    .child(self.filters(cx))
+                    .min_h_0()
+                    .child(self.filters(window, cx))
                     .child(
                         line()
                             .items_stretch()
                             .flex_1()
                             .min_h_0()
                             .gap_3()
-                            .child(self.listing(cx))
+                            .child(self.listing(layout.short, cx))
                             .child(self.inspector(inspector_width, cx)),
                     ),
             )
@@ -706,12 +1061,16 @@ impl Render for Desktop {
                     .border_t_1()
                     .border_color(c.line)
                     .gap_2()
-                    .child(dot(if self.warning.is_empty() {
-                        c.good
-                    } else {
+                    .child(dot(if self.busy || self.loading {
+                        c.accent
+                    } else if self.updated.is_none() {
+                        c.bad
+                    } else if !self.warning.is_empty() {
                         c.warn
+                    } else {
+                        c.good
                     }))
-                    .child(text(status, design::CAPTION, c.muted))
+                    .child(text(status, design::CAPTION, c.muted).font_features(design::tabular()))
                     .child(spacer())
                     .child(text(
                         concat!("WinOrdo  ", env!("CARGO_PKG_VERSION"), "  ·  Linux"),
@@ -720,7 +1079,11 @@ impl Render for Desktop {
                     )),
             )
             .when_some(self.confirmation.as_ref(), |s, change| {
-                s.child(self.confirmation(change, cx))
+                use gpui_kit::base::FocusTrapElement;
+                s.child(
+                    self.confirmation(change, cx)
+                        .focus_trap("confirmation", &self.dialog_focus),
+                )
             })
     }
 }

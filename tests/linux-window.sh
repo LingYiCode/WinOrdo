@@ -46,11 +46,20 @@ if grep -Ev '^--(system|user) list-' "$WINORDO_TEST_LOG"; then
 fi
 : > "$WINORDO_TEST_LOG"
 
-PATH="$work/bin" "$exe" &
-pid=$!
-wid=$(timeout 40 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'WinOrdo')
-[[ $(xdotool getwindowpid "$wid") == "$pid" ]]
-xdotool windowsize "$wid" 820 530 windowfocus --sync "$wid"
+open_window() {
+    PATH="$work/bin" "$exe" "$@" &
+    pid=$!
+    wid=$(timeout 40 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'WinOrdo')
+    [[ $(xdotool getwindowpid "$wid") == "$pid" ]]
+    xdotool windowsize "$wid" 820 530 windowfocus --sync "$wid"
+}
+
+close_window() {
+    xdotool key ctrl+q
+    timeout 10 tail --pid="$pid" -f /dev/null
+    wait "$pid"
+    pid=
+}
 
 wait_for_call() {
     for _ in {1..80}; do
@@ -67,30 +76,58 @@ click_at() {
     xdotool mousemove --window "$wid" "$1" "$2" click 1
     sleep 0.35
 }
+open_window
 wait_for_call '--system show alpha.service' 1
-# Scroll a short window, then ensure each new selection returns to the title.
+# Scroll the properties in a short window. The action row stays in place.
 xdotool mousemove --window "$wid" 614 383 click --repeat 8 5
+click_at 498 230
+xdotool key F5 Escape
+sleep 0.4
+[[ $(grep -c '^--system list-units ' "$WINORDO_TEST_LOG") == 1 ]]
 xdotool key ctrl+f
 xdotool type --delay 30 beta
 wait_for_call '--system show beta.service' 1
 xdotool key Escape
 wait_for_call '--system show alpha.service' 2
-# Cancel once and then confirm the same action. F5 cannot dismiss the modal.
-click_at 498 239
-xdotool key F5 Escape
+# Enter defaults to cancellation. Explicitly move to the action before confirming.
+click_at 498 230
+xdotool key Return
 sleep 0.4
-[[ $(grep -c '^--system list-units ' "$WINORDO_TEST_LOG") == 1 ]]
+# Moving past the action must wrap back to Cancel in both directions.
+click_at 498 230
+xdotool key Tab Tab Return
+sleep 0.4
+click_at 498 230
+xdotool key shift+Tab shift+Tab Return
+sleep 0.4
 if grep -Ev '^--system (list-|show )' "$WINORDO_TEST_LOG"; then
     echo 'Unexpected operation before confirmation.' >&2
     exit 1
 fi
-click_at 498 239
-click_at 587 327
+click_at 498 230
+xdotool key Tab Return
 wait_for_call '--system start alpha.service' 1
 wait_for_call '--system show alpha.service' 4
-[[ $(grep -Ev '^--system (list-|show )' "$WINORDO_TEST_LOG") == '--system start alpha.service' ]]
-xdotool key ctrl+q
-timeout 10 tail --pid="$pid" -f /dev/null
-wait "$pid"
-pid=
-echo 'Verified CLI filters, desktop search, detail scrolling, cancellation, confirmation and refresh.'
+
+# Timers → failed timers (empty) → all failures. Scope keeps these filters.
+click_at 204 121
+wait_for_call '--system show demo.timer' 1
+click_at 312 121
+click_at 42 121
+wait_for_call '--system show beta.service' 2
+click_at 615 78
+wait_for_call '--user show beta.service' 1
+close_window
+
+# Exercise the same minimum viewport in Chinese, including a timer stop prompt.
+mkdir -p "$XDG_CONFIG_HOME/winordo"
+printf 'language = "zh"\ntheme = "dark"\n' > "$XDG_CONFIG_HOME/winordo/config.toml"
+open_window --user --timers
+wait_for_call '--user show demo.timer' 1
+click_at 498 230
+xdotool key F5 Escape
+sleep 0.4
+[[ $(grep -c '^--user list-units ' "$WINORDO_TEST_LOG") == 2 ]]
+close_window
+[[ $(grep -Ev '^--(system|user) (list-|show )' "$WINORDO_TEST_LOG") == '--system start alpha.service' ]]
+echo 'Verified CLI, both languages, scope, filters, search, pinned actions and safe confirmation.'
