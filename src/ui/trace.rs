@@ -6,6 +6,7 @@ use gpui_kit::component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::Scrollbar,
+    tooltip::Tooltip,
 };
 use std::{rc::Rc, sync::mpsc::TryRecvError, time::Instant};
 use winordo::{
@@ -65,6 +66,14 @@ impl Trace {
 
     fn countdown(&self) -> String {
         format!("{:02}:{:02}", self.remaining / 60, self.remaining % 60)
+    }
+
+    fn captured_count(&self) -> String {
+        let total = self.flashes.len();
+        match self.focus.filter(|&i| i < total) {
+            Some(i) => format!("{} / {total}", i + 1),
+            None => total.to_string(),
+        }
     }
 }
 
@@ -189,6 +198,22 @@ impl Shell {
     }
 
     pub(super) fn trace_status(&self, cx: &Cx) -> Div {
+        if self.page == Page::Trace {
+            // The banner already has a stop control and timer. Keep the
+            // footer action available on every other page during a trace.
+            return line().gap_2().child(dot(self.c.bad)).child(
+                text(
+                    format!(
+                        "{}  {}",
+                        self.t("已捕捉", "Captured"),
+                        self.trace.flashes.len()
+                    ),
+                    12.,
+                    self.c.muted,
+                )
+                .font_features(design::tabular()),
+            );
+        }
         line()
             .gap_1()
             .child(dot(self.c.bad))
@@ -203,11 +228,7 @@ impl Shell {
                 None,
                 Tone::Quiet,
                 cx,
-                |s, w, cx| {
-                    if s.page != Page::Trace {
-                        s.navigate(Page::Trace, w, cx)
-                    }
-                },
+                |s, w, cx| s.navigate(Page::Trace, w, cx),
             ))
             .child(
                 self.button(
@@ -296,10 +317,7 @@ impl Shell {
         let c = self.c;
         let active = self.trace.active();
         let title = if !active {
-            self.t(
-                "刚才是哪个程序弹出了窗口？",
-                "Which program opened that window?",
-            )
+            self.t("捕捉下一次闪窗", "Trace the next pop-up")
         } else if self.trace.stopping() {
             self.t("正在结束捕捉…", "Finishing trace…")
         } else if !self.trace.ready {
@@ -309,20 +327,20 @@ impl Shell {
         };
         let copy=self.t("仅捕捉 5 秒内消失的顶层窗口。时间、进程和路径只存内存，不读取标题或屏幕。",
             "Top-level windows visible for up to 5 s. Times, processes and paths stay in memory. No titles or screenshots.");
-        let mut bar = line()
+        let bar = line()
             .px_4()
-            .py_3()
+            .py(px(if self.short { 8. } else { 12. }))
             .gap_3()
             .child(
                 line()
-                    .size(px(43.))
+                    .size(px(38.))
                     .flex_shrink_0()
                     .justify_center()
-                    .rounded(px(12.))
+                    .rounded(px(design::RADIUS_PANEL))
                     .bg(c.tint)
                     .child(icon(
                         if active { I::Activity } else { I::ScanSearch },
-                        24.,
+                        21.,
                         c.accent,
                     )),
             )
@@ -333,39 +351,29 @@ impl Shell {
                     .child(strong(title, 16., c.text))
                     .child(text(copy, 12., c.muted)),
             );
-        if !self.trace.flashes.is_empty() && !active {
-            bar = bar.child(self.button(
-                "trace-clear",
-                self.t("清空捕捉", "Clear traces"),
-                None,
-                Tone::Quiet,
-                cx,
-                |s, _, _| {
-                    s.trace.flashes.clear();
-                    s.trace.focus = None;
-                    s.rebuild_trace(true);
-                },
-            ));
-        }
-        bar = bar.child(if active {
-            self.button(
-                "end-watch",
-                format!("{}  {}", self.t("停止", "Stop"), self.trace.countdown()),
-                Some(I::CircleStop),
-                Tone::Danger,
-                cx,
-                |s, _, cx| s.stop_watch(cx),
-            )
-        } else {
-            self.button(
-                "begin-watch",
-                self.t("捕捉 5 分钟", "Trace for 5 min"),
-                Some(I::CirclePlay),
-                Tone::Primary,
-                cx,
-                |s, _, cx| s.start_watch(cx),
-            )
-        });
+        let bar = bar.child(
+            if active {
+                self.button(
+                    "end-watch",
+                    format!("{}  {}", self.t("停止", "Stop"), self.trace.countdown()),
+                    Some(I::CircleStop),
+                    Tone::Danger,
+                    cx,
+                    |s, _, cx| s.stop_watch(cx),
+                )
+            } else {
+                self.button(
+                    "begin-watch",
+                    self.t("捕捉 5 分钟", "Trace for 5 min"),
+                    Some(I::CirclePlay),
+                    Tone::Primary,
+                    cx,
+                    |s, _, cx| s.start_watch(cx),
+                )
+            }
+            .w(px(if self.en() { 136. } else { 126. }))
+            .font_features(design::tabular()),
+        );
         let mut panel = self.panel().flex_shrink_0().child(bar);
         if !self.trace.flashes.is_empty() {
             panel = panel.child(self.divider()).child(self.flash_selection(cx));
@@ -402,9 +410,9 @@ impl Shell {
             .h(px(30.))
             .dropdown_caret(true)
             .label(format!(
-                "{}  {} / {total}",
+                "{}  {}",
                 self.t("已捕捉", "Captured"),
-                focus.map_or(0, |i| i + 1)
+                self.trace.captured_count()
             ))
             .dropdown_menu(move |mut menu, _, _| {
                 for (i, (at, pid, elapsed, label)) in labels.iter().cloned().enumerate().rev() {
@@ -428,11 +436,33 @@ impl Shell {
                 }
                 menu.max_h(px(298.)).scrollable(true)
             });
-        let mut row = line().px_4().py_2().gap_3().child(button);
+        let mut row = line().px_3().py_2().gap_2().child(button);
+        if !self.trace.active() {
+            let clear = self.t("清空捕捉", "Clear traces");
+            row = row.child(
+                self.button(
+                    "trace-clear",
+                    if self.compact { "" } else { clear },
+                    Some(I::Delete),
+                    Tone::Quiet,
+                    cx,
+                    |s, _, _| {
+                        if !s.trace.active() {
+                            s.trace.flashes.clear();
+                            s.trace.focus = None;
+                            s.rebuild_trace(true);
+                        }
+                    },
+                )
+                .aria_label(clear)
+                .tooltip(move |w, cx| Tooltip::new(clear).build(w, cx)),
+            );
+        }
+        row = row.child(div().h(px(18.)).w(px(1.)).mx_1().bg(c.line).flex_shrink_0());
         let latest = || {
             self.button(
                 "show-latest",
-                self.t("查看最新", "Latest window"),
+                self.t("查看最新", "Latest"),
                 Some(I::ArrowUpRight),
                 Tone::Selected,
                 cx,
@@ -453,8 +483,15 @@ impl Shell {
                 flash.owner.pid,
                 flash.elapsed_ms
             );
+            let tip = format!(
+                "{}\n{}",
+                title,
+                flash.owner.image.as_deref().unwrap_or_default()
+            );
             let mut detail = stack()
+                .id("captured-window")
                 .flex_1()
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .child(strong(title, 13., c.text).truncate())
                 .child(
                     text(
@@ -558,8 +595,11 @@ impl Shell {
             .to_owned();
         line()
             .id(("hit", i))
+            .role(gpui::Role::ListBoxOption)
+            .aria_selected(active)
+            .aria_label(format!("{name} · {state} · {badge}"))
             .w_full()
-            .h(px(self.inventory_row_height() + 7.))
+            .h(px(self.inventory_row_height() + 4.))
             .cursor_pointer()
             .bg(if active { c.tint } else { c.surface })
             .when(!active, |el| el.hover(move |el| el.bg(c.hover)))
@@ -601,7 +641,9 @@ impl Shell {
                             .child(text(state, design::CAPTION + step, fg).truncate()),
                     ),
             )
-            .child(pill(badge, color))
+            .when(self.trace.focus.is_some() || event.event_id != 0, |el| {
+                el.child(pill(badge, color))
+            })
             .on_click(cx.listener(move |s, _, w, cx| {
                 s.focus.focus(w, cx);
                 s.select_hit(i);
@@ -656,7 +698,7 @@ impl Shell {
             )
     }
 
-    fn hit_detail(&self, hit: Candidate, cx: &Cx) -> Div {
+    fn hit_detail(&self, hit: Candidate, cx: &Cx) -> (Div, Div) {
         let c = self.c;
         let event = &self.data.events[hit.event];
         let mut related: Vec<_> = self
@@ -703,19 +745,22 @@ impl Shell {
             }
         };
         let mut detail = stack()
-            .p_4()
-            .gap_3()
+            .p(px(if self.short { 12. } else { 16. }))
+            .gap(px(if self.short { 8. } else { 12. }))
             .flex_shrink_0()
             .child(
                 line()
                     .gap_2()
                     .child(pill(badge, color))
                     .child(spacer())
-                    .child(text(
-                        timestamp(Some(event.at), "%Y-%m-%d  %H:%M:%S"),
-                        12.,
-                        c.muted,
-                    )),
+                    .child(
+                        text(
+                            timestamp(Some(event.at), "%Y-%m-%d  %H:%M:%S"),
+                            12.,
+                            c.muted,
+                        )
+                        .font_features(design::tabular()),
+                    ),
             )
             .child(strong(
                 if event.label.is_empty() {
@@ -842,48 +887,82 @@ impl Shell {
             value,
             true,
         )));
-        let mut actions = line().flex_wrap().gap_2().child(self.button(
-            "open-record",
-            self.t("查看记录", "Event details"),
-            Some(I::FileClock),
-            Tone::Neutral,
-            cx,
-            move |s, w, cx| s.event_detail(hit.event, w, cx),
-        ));
+        let mut actions = line()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                self.button(
+                    "open-record",
+                    self.t(
+                        "查看记录",
+                        if self.compact {
+                            "Details"
+                        } else {
+                            "Event details"
+                        },
+                    ),
+                    Some(I::FileClock),
+                    Tone::Quiet,
+                    cx,
+                    move |s, w, cx| s.event_detail(hit.event, w, cx),
+                )
+                .focusable()
+                .tab_stop(true)
+                .aria_keyshortcuts("Enter")
+                .tooltip(|w, cx| Tooltip::new("Enter").build(w, cx)),
+            )
+            .child(spacer());
+        if let Some(service) = service {
+            let name = service.name.clone();
+            actions = actions.child(
+                self.button(
+                    "open-impact",
+                    self.t(
+                        "服务依赖",
+                        if self.compact {
+                            "Links"
+                        } else {
+                            "Dependencies"
+                        },
+                    ),
+                    Some(I::Waypoints),
+                    Tone::Neutral,
+                    cx,
+                    move |s, w, cx| {
+                        s.navigate(Page::Graph, w, cx);
+                        s.selected = Some(Target::Service(name.clone()));
+                        s.scroll_selection();
+                    },
+                )
+                .focusable()
+                .tab_stop(true),
+            );
+        }
         if let Some(target) = task
             .map(|t| Target::Task(t.path.clone()))
             .or_else(|| service.map(|s| Target::Service(s.name.clone())))
         {
-            let label = if event.task_log {
+            let label = if task.is_some() {
                 self.t("查看任务", "Open task")
             } else {
                 self.t("查看服务", "Open service")
             };
-            actions = actions.child(self.button(
-                "open-source",
-                label,
-                Some(I::ArrowUpRight),
-                Tone::Selected,
-                cx,
-                move |s, w, cx| s.jump(target.clone(), w, cx),
-            ));
+            actions = actions.child(
+                self.button(
+                    "open-source",
+                    label,
+                    Some(I::ArrowUpRight),
+                    Tone::Selected,
+                    cx,
+                    move |s, w, cx| s.jump(target.clone(), w, cx),
+                )
+                .focusable()
+                .tab_stop(true),
+            );
         }
-        if let Some(service) = service {
-            let name = service.name.clone();
-            actions = actions.child(self.button(
-                "open-impact",
-                self.t("服务依赖", "Dependencies"),
-                Some(I::Waypoints),
-                Tone::Neutral,
-                cx,
-                move |s, w, cx| {
-                    s.navigate(Page::Graph, w, cx);
-                    s.selected = Some(Target::Service(name.clone()));
-                    s.scroll_selection();
-                },
-            ));
-        }
-        detail.child(actions)
+        (detail, actions)
     }
     pub(super) fn trace_view(&self, cx: &Cx) -> Div {
         let c = self.c;
@@ -918,8 +997,9 @@ impl Shell {
                 },
                 self.trace.period,
                 cx,
-                |s, i, _, cx| {
+                |s, i, w, cx| {
                     s.trace.period = i;
+                    s.focus.focus(w, cx);
                     s.rebuild_trace(true);
                     if Local::now().timestamp() - s.data.collected_at >= 5 {
                         s.refresh(cx);
@@ -942,6 +1022,9 @@ impl Shell {
         list = if n > 0 {
             list.child(
                 div()
+                    .id("trace-activities")
+                    .role(gpui::Role::ListBox)
+                    .aria_label(self.t("关联活动", "Related activity"))
                     .relative()
                     .min_h_0()
                     .flex_1()
@@ -1006,13 +1089,18 @@ impl Shell {
         if let Some(&hit) = self.trace.hits.get(self.trace.index) {
             let event = &self.data.events[hit.event];
             let id = format!("trace-{}-{}-{}", event.at, event.record_id, event.label);
-            right = right.child(
-                stack()
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .id(id.clone())
-                    .child(motion::reveal(id, self.hit_detail(hit, cx), 7.)),
-            );
+            let (detail, actions) = self.hit_detail(hit, cx);
+            right = right
+                .child(
+                    stack()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .id(id.clone())
+                        .child(motion::reveal(id, detail, 5.)),
+                )
+                .child(self.divider())
+                .child(actions);
         } else {
             let (heading, body) = if captured {
                 (self.t("已识别窗口，来源未知","Window observed, origin unknown"),
@@ -1049,6 +1137,26 @@ impl Shell {
 mod tests {
     use super::*;
     use winordo::investigation::Owner;
+
+    #[test]
+    fn history_mode_shows_total_instead_of_a_nonexistent_window_zero() {
+        let mut trace = Trace::new();
+        trace.receive(
+            Flash {
+                at_ms: 101,
+                elapsed_ms: 130,
+                owner: Owner {
+                    pid: 100,
+                    image: None,
+                    console: false,
+                },
+            },
+            true,
+        );
+        assert_eq!(trace.captured_count(), "1 / 1");
+        trace.focus = None;
+        assert_eq!(trace.captured_count(), "1");
+    }
 
     #[test]
     fn each_trace_opens_its_first_observation_then_keeps_the_selected_window() {
