@@ -10,7 +10,8 @@ param(
     [switch]$CheckCpu,
     [switch]$CheckSettings,
     [switch]$MeasureSettings,
-    [switch]$ReducedMotion
+    [switch]$ReducedMotion,
+    [switch]$CheckShortcuts
 )
 $ErrorActionPreference = 'Stop'
 if ($MeasureInteractions -and ($MeasureNavigation -or $MeasureFrames -or $SkipGuide)) {
@@ -21,6 +22,9 @@ if (($CheckSettings -or $MeasureSettings) -and ($MeasureInteractions -or $Measur
 }
 if ($CheckCpu -and ($CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
     throw 'Run -CheckCpu separately from the other window tests.'
+}
+if ($CheckShortcuts -and ($CheckCpu -or $CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
+    throw 'Run -CheckShortcuts separately from the other window tests.'
 }
 Add-Type -AssemblyName System.Drawing
 if (-not ("WinOrdoSearchTest" -as [type])) {
@@ -427,6 +431,88 @@ public static class WinOrdoSearchTest {
         ExpectFile(prefs,"reduced_motion = false");
     }
 
+    public static void CheckShortcuts(string path) {
+        var start = new ProcessStartInfo(path,"--no-activate");
+        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
+        start.UseShellExecute = false;
+        using (var child = Process.Start(start)) {
+            try {
+                WaitForWindow(child);
+                var h = Window(child);
+                double dpi = GetDpiForWindow(h)/96.0;
+                if (!SetWindowPos(h,(IntPtr)1,0,0,(int)(880*dpi),(int)(590*dpi),0x12))
+                    throw new Exception("Cannot resize shortcut test window.");
+                Thread.Sleep(450);
+                Rect area;
+                if (!GetClientRect(h,out area)||Math.Abs(area.W/dpi-880)>8||Math.Abs(area.H/dpi-590)>8)
+                    throw new Exception("Requires room for 880 by 590 logical pixels.");
+                Action<int,int> click = (x,y) => Click(child,(int)(x*dpi),(int)(y*dpi));
+                Func<long> heading = () => Region(child,16,111,90,24);
+
+                // Open Ctrl+K via its button. Never change the desktop's modifier state.
+                long home = heading();
+                click(670,25);
+                // Sample the blank centre of each row, away from labels and icons.
+                Func<int,bool> selected = row => Region(child,350,158+45*row,36,12,true)==0;
+                if (!selected(0) || selected(1)) throw new Exception("Quick jump did not open on the first item.");
+                Key(child,9); // Tab
+                if (selected(0) || !selected(1)) throw new Exception("Tab did not select the next item.");
+                Key(child,34); // Page Down
+                if (selected(1) || !selected(6)) throw new Exception("Page Down did not advance the selection.");
+                // A typed query removes the placeholder and reveals the clear icon.
+                // Neither check depends on the inventory or the number of results.
+                if (Region(child,280,98,90,18,true)!=0 || Region(child,656,98,20,18,true)!=1)
+                    throw new Exception("Expected an empty quick jump input.");
+                foreach (char c in "windows") Send(child,0x102,c,1);
+                Thread.Sleep(430);
+                if (Region(child,280,98,90,18,true)!=1 || Region(child,656,98,20,18,true)!=0)
+                    throw new Exception("Quick jump lost text input after Tab and Page Down.");
+                Key(child,27);
+                if (heading()!=home) throw new Exception("Esc did not return to the overview.");
+
+                click(255,73); // Calendar, month view
+                Func<long> date = () => Region(child,611,161,90,20);
+                long today = date();
+                long month = Region(child,413,112,90,22);
+                Key(child,37); // Left
+                long yesterday = date();
+                if (yesterday==today) throw new Exception("Left did not change the selected date.");
+                Key(child,38); // Up
+                long earlier = date();
+                if (earlier==yesterday || earlier==today) throw new Exception("Up did not move to the previous week.");
+                Key(child,40); // Down
+                if (date()!=yesterday) throw new Exception("Down did not reverse the week change.");
+                Key(child,36); // Home
+                if (date()!=today) throw new Exception("Home did not restore today's date.");
+                Key(child,33); // Page Up
+                if (date()==today || Region(child,413,112,90,22)==month)
+                    throw new Exception("Page Up did not change the calendar month.");
+                Key(child,36);
+                if (date()!=today || Region(child,413,112,90,22)!=month)
+                    throw new Exception("Home did not restore today's month and date.");
+
+                // Only open the initial form and cancel it. Never preview or submit a task.
+                click(196,75);
+                long tasks = heading();
+                // The Tasks tab tooltip can cast a faint shadow on the toolbar.
+                // Probe the path label to its left, ignoring near-white variations.
+                Func<bool> pathLabel = () => Region(child,144,129,43,13,true)==0;
+                if (pathLabel()) throw new Exception("Expected a clear task toolbar.");
+                click(816,120);
+                if (heading()==tasks || !pathLabel())
+                    throw new Exception("The new task editor did not open.");
+                Key(child,27);
+                if (heading()!=tasks || pathLabel())
+                    throw new Exception("Esc did not cancel the new task editor.");
+            } finally {
+                if (!child.HasExited) {
+                    child.CloseMainWindow();
+                    if (!child.WaitForExit(6000)) throw new Exception("Could not close shortcut test.");
+                }
+            }
+        }
+    }
+
     // Exercise the short-window layout without depending on specific CPU values.
     // Pin the top readings before filtering. Background sampling continues.
     public static double CheckCpu(string path) {
@@ -654,10 +740,13 @@ try {
     $null = New-Item -ItemType Directory -Path $data
     Set-Content -LiteralPath (Join-Path $data 'updates.toml') -Encoding Ascii -Value 'automatic = false'
     Copy-Item -LiteralPath $app.FullName -Destination $file
-    if ($CheckCpu -or $CheckSettings -or $MeasureSettings) {
+    if ($CheckCpu -or $CheckShortcuts -or $CheckSettings -or $MeasureSettings) {
         $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
         Set-Content -LiteralPath $prefs -Encoding Ascii -Value @('guide_completed = true', ("reduced_motion = " + $value))
         Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'refresh_seconds = 0')
+        if ($CheckShortcuts) {
+            Add-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value 'language = "zh"'
+        }
     } elseif ($MeasureInteractions) {
         $value = $ReducedMotion.IsPresent.ToString().ToLowerInvariant()
         Set-Content -LiteralPath $prefs -Encoding Ascii -Value ("reduced_motion = " + $value)
@@ -676,7 +765,9 @@ try {
             throw 'Welcome tour did not save the selection and finish by keyboard.'
         }
     }
-    if ($CheckCpu) {
+    if ($CheckShortcuts) {
+        [WinOrdoSearchTest]::CheckShortcuts($file)
+    } elseif ($CheckCpu) {
         $cpu = [WinOrdoSearchTest]::CheckCpu($file)
     } elseif ($CheckSettings -or $MeasureSettings) {
         [WinOrdoSearchTest]::Settings($file, $Rounds, $MeasureSettings.IsPresent)
@@ -692,7 +783,9 @@ try {
     if (Test-Path -LiteralPath (Join-Path $data 'history.sqlite3')) {
         throw 'Navigation unexpectedly created a history database.'
     }
-    if ($CheckCpu) {
+    if ($CheckShortcuts) {
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true }
+    } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {
         [pscustomobject]@{ Preview=$true; Keyboard=$true; FailedSave=$true; F5=$true; AutoRefresh=$true; Manual=$true; Replay=$true; Accent=$true; ListText=$true }
