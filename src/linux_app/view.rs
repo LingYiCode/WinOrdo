@@ -66,16 +66,6 @@ fn kind_icon(kind: Kind) -> I {
     }
 }
 
-// Keep the instance suffix visible. GPUI measures the actual font and width,
-// preserving grapheme boundaries and search highlights on either side.
-fn unit_name(label: Div) -> Div {
-    label
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis_middle()
-}
-
 // Only hide values already shown in the header or summary. A different Id
 // can be a resolved alias, and systemd may have changed since the last scan.
 pub(super) fn repeated_field(unit: &Unit, key: &str, value: &str) -> bool {
@@ -467,7 +457,7 @@ impl Desktop {
             .child(
                 stack()
                     .flex_1()
-                    .child(unit_name(
+                    .child(truncate_identifier(
                         c.matched_text(unit.name.clone(), &self.filter.query, design::BODY, color)
                             .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
                     ))
@@ -863,7 +853,8 @@ impl Desktop {
                                     .gap_2()
                                     .child(icon(kind_icon(unit.kind), 17., c.accent))
                                     .child(
-                                        unit_name(strong(unit.name.clone(), 16., c.text)).flex_1(),
+                                        truncate_identifier(strong(unit.name.clone(), 16., c.text))
+                                            .flex_1(),
                                     ),
                             )
                             .when(!unit.description.is_empty(), |s| {
@@ -1110,7 +1101,7 @@ mod tests {
 
     #[test]
     fn unit_labels_keep_distinct_instance_suffixes_and_short_names() {
-        let mut label = unit_name(div());
+        let mut label = truncate_identifier(div());
         let Some(gpui::TextOverflow::TruncateMiddle(mark)) = &label.text_style().text_overflow
         else {
             panic!("Unit names must preserve both ends");

@@ -1206,7 +1206,7 @@ impl Shell {
         }
         match r {
             Row::Service(_) | Row::Task(_) => {
-                let (title, sub, state, extra, symbol) = match r {
+                let (title, sub, state, extra, symbol, title_is_identifier) = match r {
                     Row::Service(j) => {
                         let v = &self.data.services[j];
                         let use_name = v.display.is_empty() || v.name == v.display;
@@ -1224,6 +1224,7 @@ impl Shell {
                             v.state,
                             self.startup(v.startup).to_owned(),
                             I::Boxes,
+                            use_name,
                         )
                     }
                     Row::Task(j) => {
@@ -1234,10 +1235,14 @@ impl Shell {
                             v.state,
                             timestamp(v.next, "%m-%d %H:%M"),
                             I::ListChecks,
+                            true,
                         )
                     }
                     _ => unreachable!(),
                 };
+                // A service's secondary line is its internal name or a vendor.
+                // Tasks always show the task name followed by its full path.
+                let sub_is_identifier = matches!(r, Row::Task(_)) || !title_is_identifier;
                 let (label, color) = self.state(state);
                 let hint =
                     match_hint::missing_word(&self.query, &title, &sub).and_then(|word| match r {
@@ -1253,7 +1258,10 @@ impl Shell {
                         stack()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.row_label(title, false, active))
+                            .child(
+                                self.row_label(title, false, active)
+                                    .when(title_is_identifier, truncate_identifier),
+                            )
                             .when(!sub.is_empty() || hint.is_some(), |v| {
                                 v.child(
                                     line()
@@ -1270,7 +1278,11 @@ impl Shell {
                                             )
                                         })
                                         .when(!sub.is_empty(), |line| {
-                                            line.child(self.row_label(sub, true, active).flex_1())
+                                            line.child(
+                                                self.row_label(sub, true, active)
+                                                    .when(sub_is_identifier, truncate_identifier)
+                                                    .flex_1(),
+                                            )
                                         }),
                                 )
                             }),
@@ -1370,7 +1382,11 @@ impl Shell {
                         stack()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.row_label(f.target.name().to_owned(), false, active))
+                            .child(truncate_identifier(self.row_label(
+                                f.target.name().to_owned(),
+                                false,
+                                active,
+                            )))
                             .child(self.row_label(note, true, active)),
                     )
                     .child(pill(label, color))
@@ -1384,7 +1400,11 @@ impl Shell {
                         stack()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.row_label(h.before.target.name().to_owned(), false, active))
+                            .child(truncate_identifier(self.row_label(
+                                h.before.target.name().to_owned(),
+                                false,
+                                active,
+                            )))
                             .child(self.row_label(
                                 format!(
                                     "{}   {}",
@@ -1471,7 +1491,7 @@ impl Shell {
             return None;
         }
         let matches = |text: &String| analysis::matches_query(text, self.query.trim());
-        let (name, state, icon_name) = match self.page {
+        let (name, state, icon_name, identifier) = match self.page {
             Page::Services => {
                 let svc = self
                     .data
@@ -1482,14 +1502,14 @@ impl Shell {
                 } else {
                     &svc.display
                 };
-                (title.as_str(), svc.state, I::Server)
+                (title.as_str(), svc.state, I::Server, title == &svc.name)
             }
             Page::Tasks => {
                 let task = self
                     .data
                     .tasks
                     .get(self.index.tasks.iter().position(matches)?)?;
-                (task.path.as_str(), task.state, I::Calendar)
+                (task.path.as_str(), task.state, I::Calendar, true)
             }
             _ => return None,
         };
@@ -1504,7 +1524,11 @@ impl Shell {
                 .bg(c.bg)
                 .gap_3()
                 .child(icon(icon_name, 16., c.accent))
-                .child(strong(name.to_string(), 14., c.text).truncate())
+                .child(strong(name.to_string(), 14., c.text).when_else(
+                    identifier,
+                    truncate_identifier,
+                    |v| v.truncate(),
+                ))
                 .child(pill(label, fg)),
         )
     }

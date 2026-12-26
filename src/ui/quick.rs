@@ -86,6 +86,15 @@ impl Entry {
             Self::Task(path) => (path.rsplit('\\').next().unwrap_or(path), path),
         }
     }
+
+    fn truncate_label(&self, label: Div, alias: bool) -> Div {
+        let identifier = match self {
+            Self::Task(_) => true,
+            Self::Service { display, name } => alias || display == name,
+            Self::Page(_) | Self::Setting(_) => false,
+        };
+        label.when_else(identifier, truncate_identifier, |el| el.truncate())
+    }
 }
 
 /// A cheap shared handle to a read-only inventory assembled away from the UI.
@@ -485,7 +494,6 @@ impl Palette {
                 .text_size(px(font))
                 .line_height(px(font + design::QUICK_LEADING))
                 .text_color(color)
-                .truncate()
                 .child(
                     gpui::StyledText::new(value.to_owned())
                         .with_highlights(ranges.iter().cloned().map(|r| (r, highlight))),
@@ -516,11 +524,19 @@ impl Palette {
                 stack()
                     .flex_1()
                     .overflow_hidden()
-                    .child(marked(title, &hit.title, design::BODY, c.text))
+                    .child(
+                        entry
+                            .truncate_label(marked(title, &hit.title, design::BODY, c.text), false),
+                    )
                     .when(
                         (detail || hit.problem.is_some() || !hit.alias.is_empty())
                             && title != alias,
-                        |s| s.child(marked(alias, &hit.alias, design::ANNOTATION, c.muted)),
+                        |s| {
+                            s.child(entry.truncate_label(
+                                marked(alias, &hit.alias, design::ANNOTATION, c.muted),
+                                true,
+                            ))
+                        },
                     ),
             )
             .when(detail, |s| {
@@ -691,6 +707,27 @@ impl Render for Palette {
 mod tests {
     use super::*;
     use preferences::Section;
+
+    #[test]
+    fn only_task_and_service_identifiers_keep_both_ends_in_quick_jump() {
+        let keeps_suffix = |entry: &Entry, alias| {
+            let mut label = entry.truncate_label(div(), alias);
+            matches!(
+                label.text_style().text_overflow,
+                Some(gpui::TextOverflow::TruncateMiddle(_))
+            )
+        };
+        let task = Entry::Task(r"\Vendor\同步任务-25".into());
+        assert!(keeps_suffix(&task, false));
+        assert!(keeps_suffix(&task, true));
+        let service = Entry::Service {
+            display: "Background sync".into(),
+            name: "Sync_25".into(),
+        };
+        assert!(!keeps_suffix(&service, false));
+        assert!(keeps_suffix(&service, true));
+        assert!(!keeps_suffix(&Entry::Setting(Section::About), true));
+    }
 
     #[test]
     fn reload_matches_destinations_not_display_names_or_positions() {

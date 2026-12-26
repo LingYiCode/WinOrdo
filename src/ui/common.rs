@@ -74,6 +74,15 @@ pub fn text(value: impl Into<SharedString>, font: f32, color: Hsla) -> Div {
 pub fn strong(value: impl Into<SharedString>, font: f32, color: Hsla) -> Div {
     text(value, font, color).font_weight(FontWeight::SEMIBOLD)
 }
+/// Keep distinguishing suffixes on paths and identifiers. GPUI measures the
+/// available width, preserving grapheme boundaries and styled search hits.
+pub fn truncate_identifier(label: Div) -> Div {
+    label
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+}
 pub fn dot(color: Hsla) -> Div {
     div().size(px(7.)).rounded_full().bg(color).flex_shrink_0()
 }

@@ -386,7 +386,11 @@ impl Shell {
                 stack()
                     .flex_1()
                     .child(strong(title, design::BODY + step, c.text).truncate())
-                    .child(text(hit.path.clone(), design::CAPTION + step, c.muted).truncate()),
+                    .child(truncate_identifier(text(
+                        hit.path.clone(),
+                        design::CAPTION + step,
+                        c.muted,
+                    ))),
             )
             .child(
                 text(context, design::CAPTION + step, c.muted)
