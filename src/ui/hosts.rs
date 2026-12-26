@@ -6,6 +6,7 @@ use super::*;
 use gpui::{Hsla, PathBuilder, Pixels, SharedString, canvas, point, relative};
 use gpui_kit::component::{
     SelectionKey, Sizable,
+    kbd::Kbd,
     table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState},
     tooltip::Tooltip,
 };
@@ -26,6 +27,22 @@ const KEYS: [&str; 7] = [
 ];
 const MIN: [f32; 7] = [136., 80., 98., 123., 134., 82., 144.];
 const INITIAL: [f32; 7] = [200., 92., 131., 148., 174., 98., 332.];
+
+fn host_count(visible: usize, total: usize, range: bool, en: bool) -> String {
+    let unit = match (range, en, total) {
+        (false, false, _) => "进程",
+        (true, false, _) => "组",
+        (false, true, 1) => "host",
+        (false, true, _) => "hosts",
+        (true, true, 1) => "group",
+        (true, true, _) => "groups",
+    };
+    if visible == total {
+        format!("{total} {unit}")
+    } else {
+        format!("{visible} / {total} {unit}")
+    }
+}
 
 pub(super) struct Panel {
     table: Entity<TableState<Hosts>>,
@@ -495,7 +512,14 @@ impl TableDelegate for Hosts {
                 )
                 .into_any_element(),
             Field::Trend if h.peak.is_some() => self.trend(h, value).into_any_element(),
-            Field::Count if h.group.services.len() > 1 => pill(value, c.violet).into_any_element(),
+            Field::Count if h.group.services.len() > 1 => line()
+                .gap_1()
+                .child(icon(I::Layers, 14., c.violet))
+                .child(
+                    strong(value, 13. + self.reading_step, c.violet)
+                        .font_features(design::tabular()),
+                )
+                .into_any_element(),
             _ => line()
                 .size_full()
                 .child(
@@ -727,42 +751,39 @@ impl Shell {
             self.t("区间", "Range")
         } else if paused {
             self.t("回看", "Review")
+        } else if self.sample_error.is_some() {
+            self.t("采样失败", "Sample failed")
+        } else if frame.at == 0 {
+            self.t("采样中", "Sampling")
         } else {
             self.t("每 3 秒", "Every 3 s")
         };
+        let status_color = if paused || self.sample_error.is_some() {
+            c.warn
+        } else if frame.at == 0 {
+            c.muted
+        } else {
+            c.good
+        };
+        let shared_hint = self.t(
+            "只显示承载多个服务的宿主进程，保留当前搜索和曲线范围。",
+            "Only show processes hosting multiple services. Keep the current search and chart range.",
+        );
+        // Put filters next to the result count and keep playback controls at
+        // the same right edge when the selected interval or row count changes.
         let top = line()
             .gap(px(if self.compact { 6. } else { 10. }))
             .flex_shrink_0()
-            .child(pill(status, if paused { c.warn } else { c.good }))
-            .when(!range && !self.compact, |el| {
-                el.child(text(
-                    timestamp((frame.at != 0).then_some(frame.at), "%H:%M:%S"),
+            .child(
+                strong(
+                    host_count(table.rows.len(), table.data().len(), range, self.en()),
                     13.,
-                    c.muted,
-                ))
-            })
-            .when_some(review.filter(|_| range), |el, r| {
-                el.child(text(
-                    format!("{} {}", r.selected().len(), self.t("次采样", "samples")),
-                    13.,
-                    c.muted,
-                ))
-            })
-            .child(self.divider_vertical())
-            .child(strong(
-                format!(
-                    "{} / {} {}",
-                    table.rows.len(),
-                    table.data().len(),
-                    if range {
-                        self.t("组", "groups")
-                    } else {
-                        self.t("进程", "hosts")
-                    }
-                ),
-                13.,
-                c.text,
-            ))
+                    c.text,
+                )
+                .font_features(design::tabular())
+                .whitespace_nowrap()
+                .min_w(px(if self.en() { 98. } else { 88. })),
+            )
             .child(
                 self.button(
                     "shared-hosts",
@@ -783,7 +804,9 @@ impl Shell {
                         s.sync_table(true, cx);
                     },
                 )
-                .h(px(28.)),
+                .h(px(28.))
+                .aria_selected(self.hosts.shared_only)
+                .tooltip(move |w, cx| Tooltip::new(shared_hint).build(w, cx)),
             )
             .when(!range && filtered, |el| {
                 el.child(self.divider_vertical())
@@ -837,23 +860,44 @@ impl Shell {
                     cx,
                     move |s, w, cx| s.related_events(span, w, cx),
                 ))
+                .child(self.divider_vertical())
             })
-            .child(self.button(
-                "freeze-table",
-                if paused {
-                    self.t("返回实时", "Live view")
-                } else {
-                    self.t("暂停刷新", "Pause updates")
-                },
-                Some(if paused {
-                    I::CirclePlay
-                } else {
-                    I::CirclePause
-                }),
-                if paused { Tone::Primary } else { Tone::Neutral },
-                cx,
-                |s, w, cx| s.toggle_live(w, cx),
-            ));
+            .when(!paused && !self.compact && frame.at != 0, |el| {
+                el.child(
+                    text(timestamp(Some(frame.at), "%H:%M:%S"), 13., c.muted)
+                        .font_features(design::tabular()),
+                )
+            })
+            .when_some(review.filter(|_| range), |el, r| {
+                el.child(
+                    text(
+                        format!("{} {}", r.selected().len(), self.t("次采样", "samples")),
+                        13.,
+                        c.muted,
+                    )
+                    .font_features(design::tabular()),
+                )
+            })
+            .child(pill(status, status_color))
+            .child(
+                self.button(
+                    "freeze-table",
+                    if paused {
+                        self.t("返回实时", "Live view")
+                    } else {
+                        self.t("暂停刷新", "Pause updates")
+                    },
+                    Some(if paused {
+                        I::CirclePlay
+                    } else {
+                        I::CirclePause
+                    }),
+                    if paused { Tone::Primary } else { Tone::Neutral },
+                    cx,
+                    |s, w, cx| s.toggle_live(w, cx),
+                )
+                .w(px(if self.en() { 136. } else { 104. })),
+            );
         let control = DataTable::new(&self.hosts.table)
             .bordered(false)
             .stripe(true)
@@ -863,7 +907,7 @@ impl Shell {
             .when(self.ui.dense_rows, |t| t.small());
         let mut bottom = line()
             .gap_2()
-            .h(px(50.))
+            .h(px(if self.short { 42. } else { 50. }))
             .px_3()
             .flex_shrink_0()
             .border_t_1()
@@ -909,14 +953,19 @@ impl Shell {
         } else if let Some(i) = state.selected_row()
             && let Some(h) = table.host(i)
         {
+            let names = h.group.names.clone();
             bottom = bottom
                 .child(icon(I::Server, 16., c.accent))
-                .child(strong(format!("PID {}", h.pid), 13., c.text))
+                .child(
+                    strong(format!("PID {}", h.pid), 13., c.text).font_features(design::tabular()),
+                )
                 .child(self.divider_vertical())
                 .child(
                     text(h.group.names.clone(), 13., c.muted)
+                        .id("selected-host-services")
                         .flex_1()
-                        .truncate(),
+                        .truncate()
+                        .tooltip(move |w, cx| Tooltip::new(names.clone()).build(w, cx)),
                 )
                 .when_some(table.coverage(i), |el, seen| {
                     let (stamp, value, count) = if self.hosts.measure == Measure::ServiceMemory {
@@ -975,37 +1024,45 @@ impl Shell {
                     }
                     panel
                 })
-                .child(self.button(
-                    "open-host",
-                    format!(
-                        "{} {} {}",
-                        self.t("查看", "View"),
-                        h.group.services.len(),
-                        self.t(
-                            "项服务",
-                            if h.group.services.len() == 1 {
-                                "service"
-                            } else {
-                                "services"
-                            }
-                        )
-                    ),
-                    Some(I::ArrowUpRight),
-                    Tone::Selected,
-                    cx,
-                    move |s, w, cx| s.open_host(i, w, cx),
-                ));
+                .child(
+                    self.button(
+                        "open-host",
+                        format!(
+                            "{} {} {}",
+                            self.t("查看", "View"),
+                            h.group.services.len(),
+                            self.t(
+                                "项服务",
+                                if h.group.services.len() == 1 {
+                                    "service"
+                                } else {
+                                    "services"
+                                }
+                            )
+                        ),
+                        Some(I::ArrowUpRight),
+                        Tone::Selected,
+                        cx,
+                        move |s, w, cx| s.open_host(i, w, cx),
+                    )
+                    .aria_keyshortcuts("Enter"),
+                );
         } else {
             bottom = bottom
                 .child(icon(I::MousePointerClick, 16., c.accent))
                 .child(text(
                     self.t(
-                        "选中一行查看关联服务，双击或按 Enter 打开。",
-                        "Select a row to see services. Double-click or press Enter to open.",
+                        "选中进程查看关联服务，双击打开。",
+                        "Select a host to see its services. Double-click to open.",
                     ),
                     13.,
                     c.muted,
-                ));
+                ))
+                .child(spacer())
+                .child(Kbd::label("↑ ↓"))
+                .child(text(self.t("选择", "Select"), 12., c.muted))
+                .child(Kbd::label("Enter"))
+                .child(text(self.t("打开", "Open"), 12., c.muted));
         }
         let note = if let Some(r) = &table.report {
             let n = r.unknown;
@@ -1066,5 +1123,19 @@ impl Shell {
 
     fn divider_vertical(&self) -> Div {
         div().w(px(1.)).h(px(15.)).bg(self.c.line).flex_shrink_0()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_counts_show_a_ratio_only_when_some_results_are_hidden() {
+        assert_eq!(host_count(105, 105, false, true), "105 hosts");
+        assert_eq!(host_count(2, 105, false, false), "2 / 105 进程");
+        assert_eq!(host_count(1, 1, true, true), "1 group");
+        assert_eq!(host_count(0, 1, false, true), "0 / 1 host");
+        assert_eq!(host_count(2, 3, true, false), "2 / 3 组");
     }
 }

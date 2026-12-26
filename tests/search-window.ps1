@@ -450,7 +450,7 @@ public static class WinOrdoSearchTest {
                     Thread.Sleep(230);
                 };
                 click(121,73); // Services
-                click(807,122); // Service usage
+                click(325,122); // Usage, in the switch beside the Services heading
                 Thread.Sleep(3400);
                 long inactive = Region(child,45,158,70,20);
                 click(104,168); // Switch from service CPU to system CPU
@@ -460,9 +460,9 @@ public static class WinOrdoSearchTest {
                 click(815,277); // Pause
                 if (live==Region(child,741,158,91,20)) throw new Exception("No selected timestamp.");
                 long pinned = Region(child,32,156,670,25);
-                long filter = Region(child,177,265,70,20);
-                click(218,275); // Shared only
-                if (filter==Region(child,177,265,70,20)) throw new Exception("Filter did not change.");
+                long filter = Region(child,126,265,56,20);
+                click(153,275); // Shared only
+                if (filter==Region(child,126,265,56,20)) throw new Exception("Filter did not change.");
                 if (pinned!=Region(child,32,156,670,25)) throw new Exception("Filter changed the top readings.");
                 Thread.Sleep(3400);
                 if (pinned!=Region(child,32,156,670,25)) throw new Exception("Paused readings advanced.");
