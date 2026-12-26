@@ -278,7 +278,8 @@ impl Shell {
             .focusable()
             .tab_stop(!checking)
             .focus_visible(move |v| v.border_color(c.text))
-            .when(checking, |v| v.opacity(0.58).cursor_default());
+            .when(checking, |v| v.opacity(0.58).cursor_default())
+            .map(reveal_on_focus);
         let summary = line()
             .gap_3()
             .child(
@@ -319,7 +320,8 @@ impl Shell {
                     .role(Role::Button)
                     .aria_label(label)
                     .focusable()
-                    .tab_stop(true),
+                    .tab_stop(true)
+                    .map(reveal_on_focus),
                 )
             });
         let hint = if !state.automatic {
@@ -409,6 +411,7 @@ impl Shell {
             .child(spacer())
             .child(icon(I::ArrowUpRight, 14., c.muted))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+            .map(reveal_on_focus)
     }
 
     fn show_release_notes(&mut self) {
@@ -473,7 +476,8 @@ impl Shell {
                 .role(Role::Button)
                 .aria_label(notes)
                 .focusable()
-                .tab_stop(true),
+                .tab_stop(true)
+                .map(reveal_on_focus),
             );
         let guide = if self.en() {
             "docs/readme-en.md"

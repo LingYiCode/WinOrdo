@@ -131,7 +131,8 @@ impl Shell {
                         .aria_label(copy)
                         .focusable()
                         .tab_stop(true)
-                        .focus_visible(move |v| v.border_color(c.accent)),
+                        .focus_visible(move |v| v.border_color(c.accent))
+                        .map(reveal_on_focus),
                     ),
             )
             .child(

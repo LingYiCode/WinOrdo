@@ -73,7 +73,8 @@ impl Shell {
                             w,
                             cx,
                         );
-                    })),
+                    }))
+                    .map(reveal_on_focus),
             );
         }
         row.child(spacer()).child(swatches)
@@ -140,7 +141,8 @@ impl Shell {
                             .child(spacer())
                             .when(selected, |v| v.child(icon(I::CircleCheck, 16., ink))),
                     )
-                    .on_click(cx.listener(move |s, _, w, cx| s.choose_theme(theme, w, cx))),
+                    .on_click(cx.listener(move |s, _, w, cx| s.choose_theme(theme, w, cx)))
+                    .map(reveal_on_focus),
             );
         }
         let language = self.choice(
@@ -188,7 +190,7 @@ impl Shell {
                     .gap_2()
                     .child(strong(self.t("界面语言", "Language"), 14., c.text))
                     .child(spacer())
-                    .child(div().w(px(258.)).child(language)),
+                    .child(div().w(px(258.)).child(language.map(reveal_on_focus))),
             )
             .child(self.divider())
             .child(
@@ -211,7 +213,7 @@ impl Shell {
                                 .truncate(),
                             ),
                     )
-                    .child(div().w(px(258.)).child(reading)),
+                    .child(div().w(px(258.)).child(reading.map(reveal_on_focus))),
             )
             .child(self.divider())
             .child(
@@ -289,7 +291,8 @@ impl Shell {
                         .aria_label(switch)
                         .focusable()
                         .tab_stop(true)
-                        .focus_visible(move |v| v.border_color(c.accent)),
+                        .focus_visible(move |v| v.border_color(c.accent))
+                        .map(reveal_on_focus),
                     ),
             )
             .child(self.motion_example(w, cx));
@@ -300,7 +303,7 @@ impl Shell {
             .child(
                 stack()
                     .gap_2()
-                    .child(selector)
+                    .child(selector.map(reveal_on_focus))
                     .child(text(label, 13., c.muted)),
             )
             .child(preview)
@@ -525,7 +528,8 @@ impl Shell {
             .tab_stop(!disabled)
             .focus_visible(move |v| v.border_color(c.text))
             .w(px(if self.en() { 135. } else { 112. }))
-            .when(disabled, |v| v.opacity(0.62).cursor_default());
+            .when(disabled, |v| v.opacity(0.62).cursor_default())
+            .map(reveal_on_focus);
         let progress = period.map_or(0., |p| 1. - left as f32 / p.seconds as f32);
         // Ease only the short step at a second boundary. A new interval
         // starts at zero immediately, with no backwards sweep or idle loop.
@@ -605,7 +609,7 @@ impl Shell {
                         14.,
                         c.text,
                     ))
-                    .child(selector)
+                    .child(selector.map(reveal_on_focus))
                     .child(text(explanation, 13., c.muted)),
             )
             .child(card)
