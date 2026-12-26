@@ -4,6 +4,7 @@ mod dashboard;
 mod design;
 mod detail;
 mod dialogs;
+mod feedback;
 mod graph;
 mod guide;
 mod history;
@@ -839,7 +840,7 @@ impl Shell {
         line()
             .h(px(design::FOOTER_HEIGHT))
             .flex_shrink_0()
-            .px(px(22.))
+            .px(px(design::page_spacing(self.compact, self.short).side))
             .gap_2()
             .bg(c.bg)
             .border_t_1()
@@ -853,7 +854,10 @@ impl Shell {
             }))
             .child(text(status, 12., c.muted))
             .when_some(self.auto_refresh.completed, |s, at| {
-                s.child(text(timestamp(Some(at), "%H:%M:%S"), 12., c.muted))
+                s.child(
+                    text(timestamp(Some(at), "%H:%M:%S"), 12., c.muted)
+                        .font_features(design::tabular()),
+                )
             })
             .child(div().w(px(1.)).h(px(13.)).mx_1().bg(c.line))
             .child(icon(I::Monitor, 14., c.subtle))
@@ -914,6 +918,7 @@ impl Render for Shell {
         let c = self.c;
         let content = match self.page {
             Page::Home if preview || (self.loading && self.data.collected_at == 0) => {
+            window.last_input_was_keyboard() || self.page == Page::Search,
                 self.loading_view(preview)
             }
             Page::Home => self.dashboard(window, cx),
@@ -948,8 +953,7 @@ impl Render for Shell {
                     })
                     .when(!preview, |el| el.children(self.toolbar(cx))),
             )
-            .child(content);
-        let page = self.motion.transition(page);
+            .child(self.motion.transition(content));
         stack()
             .size_full()
             .relative()

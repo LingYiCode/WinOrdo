@@ -155,7 +155,8 @@ impl Shell {
         self.lookup.leave_app("", cx);
         self.lookup.app = view.application;
         if self.page == Page::Settings {
-            self.preferences.select(view.section, within_settings);
+            self.preferences
+                .select(view.section, within_settings, w.last_input_was_keyboard());
         }
         self.query = view.query.to_lowercase();
         self.search
@@ -229,15 +230,18 @@ impl Shell {
             }))
             .h(px(design::CONTROL_HEIGHT))
             .rounded(px(design::RADIUS_CONTROL))
-            .when(active, |s| s.bg(c.tint))
-            .when(!active, |s| s.bg(c.hover.alpha(hover)))
+            .bg(c.hover.alpha(hover))
             .child(page.fluent(active, design::NAV_ICON_SIZE, fg))
             .when(!icons_only, |el| {
                 el.child(
                     text(
                         label,
                         design::CONTROL_FONT_SIZE,
-                        if active { fg } else { c.text },
+                        if active {
+                            fg
+                        } else {
+                            c.muted.blend(c.text.alpha(hover))
+                        },
                     )
                     .whitespace_nowrap()
                     .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
@@ -247,6 +251,7 @@ impl Shell {
             .id(("navigation", page as usize))
             .role(gpui::Role::Tab)
             .aria_label(title)
+            .aria_keyshortcuts(shortcut)
             .aria_selected(active)
             .focusable()
             .tab_stop(true)
@@ -281,9 +286,17 @@ impl Shell {
             }))
     }
 
-    pub(super) fn navigation(&self, tight: bool, window: &mut Window, cx: &mut Cx) -> Div {
+    pub(super) fn navigation(
+        &self,
+        tight: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
         let c = self.c;
         let mut bar = line()
+            .id("main-navigation")
+            .role(gpui::Role::TabList)
+            .aria_label(self.t("主导航", "Main navigation"))
             .w_full()
             .h(px(design::NAV_HEIGHT))
             .flex_shrink_0()
@@ -318,11 +331,17 @@ impl Shell {
         let c = self.c;
         line()
             .id(("history-arrow", forward as usize))
+            .role(gpui::Role::Button)
+            .aria_label(caption)
+            .aria_keyshortcuts(key)
             .size(px(30.))
             .justify_center()
             .rounded(px(design::RADIUS_CONTROL))
             .when(enabled, |el| {
                 el.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |s| s.bg(c.highlight))
                     .hover(move |el| el.bg(c.hover))
                     .active(|s| s.opacity(0.65))
             })
@@ -359,13 +378,19 @@ impl Shell {
         }
         let c = self.c;
         let editing = self.search.focus_handle(cx).is_focused(window);
-        let focus = motion::hover("search-focus", editing, window, cx);
+        let focus = motion::position(
+            "search-focus",
+            usize::from(editing),
+            design::HOVER_TIME,
+            window,
+            cx,
+        );
         let search = line()
             .w(px(if self.compact { 302. } else { 414. }))
             .h(px(design::SEARCH_HEIGHT))
             .border_1()
-            .rounded(px(9.))
-            .bg(c.nav.blend(c.surface.alpha(focus)))
+            .rounded(px(design::RADIUS_CONTROL + 2.))
+            .bg(c.bg.blend(c.surface.alpha(focus)))
             .relative()
             .border_color(c.line.blend(c.accent.alpha(focus)))
             .hover(move |v| v.border_color(if editing { c.accent } else { c.subtle }))
@@ -374,26 +399,9 @@ impl Shell {
                     .appearance(false)
                     .prefix(icon(I::Search, 16., c.muted.blend(c.accent.alpha(focus))))
                     .cleanable(true)
-                    .suffix(
-                        text("Ctrl+F", 11., c.muted)
-                            .line_height(px(18.))
-                            .whitespace_nowrap()
-                            .px(px(5.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(c.line)
-                            .bg(c.surface),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(gpui::relative(0.48 * (1. - focus) + 0.02))
-                    .w(gpui::relative(0.96 * focus))
-                    .h(px(2.))
-                    .rounded_full()
-                    .bg(c.accent),
+                    .when(!editing && self.query.is_empty(), |input| {
+                        input.suffix(Kbd::label("Ctrl+F"))
+                    }),
             );
         let jump = self.t("快速跳转", "Quick jump");
         let refresh = self.t("刷新本机数据", "Refresh inventory");
@@ -426,6 +434,11 @@ impl Shell {
                 cx,
                 |s, w, cx| s.open_quick(w, cx),
             )
+            .aria_label(jump)
+            .aria_keyshortcuts("Ctrl+K")
+            .focusable()
+            .tab_stop(true)
+            .when(self.wide, |el| el.child(Kbd::label("Ctrl+K")))
             .tooltip(move |w, cx| {
                 Tooltip::new(jump)
                     .key_binding(Some(Kbd::label("Ctrl+K")))
@@ -446,6 +459,10 @@ impl Shell {
                         cx,
                         |s, _, cx| s.refresh(cx),
                     )
+                    .aria_label(refresh)
+                    .aria_keyshortcuts("F5")
+                    .focusable()
+                    .tab_stop(true)
                     .tooltip(move |w, cx| {
                         Tooltip::new(refresh)
                             .key_binding(Some(Kbd::label("F5")))
@@ -470,6 +487,10 @@ impl Shell {
                     cx,
                     |s, w, cx| s.start_guide(w, cx),
                 )
+                .aria_label(help)
+                .aria_keyshortcuts("F1")
+                .focusable()
+                .tab_stop(true)
                 .tooltip(move |w, cx| {
                     Tooltip::new(help)
                         .key_binding(Some(Kbd::label("F1")))

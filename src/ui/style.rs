@@ -1,4 +1,4 @@
-use super::{Cx, Shell, common::*, design};
+use super::{Cx, Shell, common::*, design, feedback::ButtonTint, motion};
 use gpui::{
     Div, ElementId, FontWeight, Hsla, SharedString, Stateful, Window, div, prelude::*, px, rgb,
 };
@@ -105,6 +105,30 @@ pub enum Tone {
     Danger,
 }
 
+#[derive(IntoElement)]
+struct SegmentMarker {
+    selected: usize,
+    count: usize,
+    c: Colors,
+}
+
+impl RenderOnce for SegmentMarker {
+    fn render(self, w: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let x = motion::position("indicator", self.selected, design::SELECTION_TIME, w, cx);
+        div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .left(gpui::relative(x / self.count as f32))
+            .w(gpui::relative(1. / self.count as f32))
+            .rounded(px(design::RADIUS_CONTROL - 1.))
+            .bg(self.c.surface)
+            .border_1()
+            .border_color(self.c.line)
+            .shadow_sm()
+    }
+}
+
 impl Shell {
     pub(super) fn reading_step(&self) -> f32 {
         if self.appearance.large_rows {
@@ -168,8 +192,13 @@ impl Shell {
             Tone::Neutral => (c.surface, c.text, c.line, c.hover),
         };
         let title: SharedString = label.into();
+        let id = id.into();
+        let hot = self.motion.hot_button.as_ref() == Some(&id);
         line()
-            .id(id)
+            .id(id.clone())
+            .role(gpui::Role::Button)
+            .when(!title.is_empty(), |el| el.aria_label(title.clone()))
+            .relative()
             .h(px(design::CONTROL_HEIGHT))
             .min_h(px(design::CONTROL_MIN_HEIGHT))
             .gap(px(design::BUTTON_GAP))
@@ -180,8 +209,17 @@ impl Shell {
             .bg(bg)
             .flex_shrink_0()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .active(|s| s.opacity(0.84))
+            .focus_visible(move |s| s.border_color(c.accent))
+            .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
+                if *inside {
+                    s.motion.hot_button = Some(id.clone());
+                } else if s.motion.hot_button.as_ref() == Some(&id) {
+                    s.motion.hot_button = None;
+                }
+                cx.notify();
+            }))
+            .active(move |s| s.bg(hover).border_color(fg.alpha(0.45)).opacity(0.87))
+            .child(ButtonTint { color: hover, hot })
             .when_some(symbol, |s, i| {
                 s.child(icon(i, design::BUTTON_ICON_SIZE, fg))
             })
@@ -322,33 +360,70 @@ impl Shell {
         selected: usize,
         cx: &Cx,
         choose: impl Fn(&mut Self, usize, &mut Window, &mut Cx) + 'static,
-    ) -> gpui_kit::component::tab::TabBar {
-        use gpui_kit::component::{
-            Sizable,
-            tab::{Tab, TabBar},
+    ) -> Stateful<Div> {
+        let c = self.c;
+        let width = match N {
+            2 | 4 => 108.,
+            3 => 75.,
+            _ => 65.,
         };
-        let width = if N == 2 {
-            119.
-        } else if N == 4 {
-            108.
-        } else if N > 4 {
-            65.
-        } else {
-            75.
-        };
-        TabBar::new(id)
+        let choose = std::rc::Rc::new(choose);
+        let mut track = line().relative().size_full().child(SegmentMarker {
+            selected,
+            count: N,
+            c,
+        });
+        for (i, label) in labels.into_iter().enumerate() {
+            let active = i == selected;
+            let choose = choose.clone();
+            track = track.child(
+                line()
+                    .id((id, i))
+                    .role(gpui::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(active)
+                    .focusable()
+                    .tab_stop(true)
+                    .h_full()
+                    .flex_1()
+                    .justify_center()
+                    .rounded(px(design::RADIUS_CONTROL - 1.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |el| el.border_color(c.accent))
+                    .when(!active, |el| {
+                        el.cursor_pointer()
+                            .hover(move |el| el.bg(c.accent.alpha(0.06)))
+                    })
+                    .active(|s| s.opacity(0.8))
+                    .child(
+                        text(
+                            label,
+                            design::CONTROL_FONT_SIZE,
+                            if active { c.accent } else { c.muted },
+                        )
+                        .whitespace_nowrap()
+                        .when(active, |el| el.font_weight(FontWeight::SEMIBOLD)),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        if !active {
+                            choose(s, i, w, cx);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        line()
+            .id(id)
+            .role(gpui::Role::TabList)
+            .flex_shrink_0()
+            .h(px(design::CONTROL_HEIGHT))
             .w(px(width * N as f32 + 6.))
-            .segmented()
-            .small()
-            .selected_index(selected)
-            .last_empty_space(div())
-            .children(labels.map(|label| Tab::new().w(px(width)).label(label).aria_label(label)))
-            .on_click(cx.listener(move |s, index: &usize, w, cx| {
-                if *index < N && *index != selected {
-                    choose(s, *index, w, cx);
-                    cx.notify();
-                }
-            }))
+            .rounded(px(design::RADIUS_CONTROL + 2.))
+            .bg(c.hover)
+            .p(px(3.))
+            .child(track)
     }
 }
 
