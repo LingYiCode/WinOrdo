@@ -35,6 +35,32 @@ fn visible_versions(rows: &[Row], records: &[Record], selected: &Record) -> Vers
     versions
 }
 
+fn keep_version_focus(
+    keyboard: bool,
+    rows: &[Row],
+    records: &[Record],
+    from: Option<i64>,
+    to: Option<i64>,
+) -> bool {
+    let (Some(from), Some(to)) = (from, to) else {
+        return false;
+    };
+    if !keyboard || from == to {
+        return false;
+    }
+    let Some(selected) = rows.iter().find_map(|row| match *row {
+        Row::History(i) if records[i].id == to => Some(&records[i]),
+        _ => None,
+    }) else {
+        return false;
+    };
+    // The previous selection must still be the adjacent version in the
+    // opposite direction. Only keep focus if another step is possible.
+    let next = visible_versions(rows, records, selected);
+    (next.newer == Some(from) && next.older.is_some())
+        || (next.older == Some(from) && next.newer.is_some())
+}
+
 #[derive(Default)]
 pub(super) struct Pager {
     pub(super) previous: Vec<i64>,
@@ -471,8 +497,20 @@ impl Shell {
         let enabled = enabled && self.history_ready();
         self.button(id, label, Some(glyph), Tone::Quiet, cx, move |s, w, cx| {
             if enabled && s.history_ready() {
+                let previous = s.history_id;
                 navigate(s, cx);
-                s.focus.focus(w, cx);
+                if !s.history_ready()
+                    || !s.history_checked.is_empty()
+                    || !keep_version_focus(
+                        w.last_input_was_keyboard(),
+                        &s.rows,
+                        &s.records,
+                        previous,
+                        s.history_id,
+                    )
+                {
+                    s.focus.focus(w, cx);
+                }
             }
         })
         .when(enabled, |el| el.focusable().tab_stop(true))
@@ -822,6 +860,29 @@ mod tests {
             message: String::new(),
             batch: None,
         }
+    }
+
+    #[test]
+    fn keyboard_version_steps_keep_focus_until_the_visible_edge() {
+        let records = [
+            record(5, "sync"),
+            record(4, "other"),
+            record(3, "sync"),
+            record(2, "sync"),
+            record(1, "sync"),
+        ];
+        let rows = [0, 1, 2, 4].map(Row::History);
+        let keep = |keyboard, from, to| {
+            keep_version_focus(keyboard, &rows, &records, Some(from), Some(to))
+        };
+        assert!(keep(true, 5, 3));
+        assert!(keep(true, 1, 3));
+        assert!(!keep(true, 3, 1));
+        assert!(!keep(true, 3, 5));
+        assert!(!keep(false, 5, 3));
+        assert!(!keep(true, 3, 3));
+        assert!(!keep(true, 3, 2));
+        assert!(!keep(true, 4, 3));
     }
 
     #[test]
