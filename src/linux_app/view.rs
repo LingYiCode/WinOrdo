@@ -24,9 +24,7 @@ gpui_kit::assets::icon_assets!(
         CircleAlert,
         CirclePlay,
         CircleStop,
-        ListRestart,
         CircleCheck,
-        CircleDashed,
     ]
 );
 
@@ -171,6 +169,11 @@ impl Desktop {
             Theme::Light => (self.t("浅色", "Light"), I::Sun),
             Theme::Dark => (self.t("深色", "Dark"), I::Moon),
         };
+        // Reserve the longest label so cycling themes keeps the icon under the pointer.
+        let theme_width = match self.prefs.language {
+            Language::Zh => 104.,
+            Language::En => 148.,
+        };
         TitleBar::new()
             .h(px(design::TITLE_BAR_HEIGHT))
             .bg(c.surface)
@@ -184,13 +187,8 @@ impl Desktop {
                     .child(strong("WinOrdo", 17., c.text))
                     .child(text("systemd", design::BODY, c.subtle))
                     .child(spacer())
-                    .child(self.button(
-                        "theme",
-                        theme,
-                        Some(symbol),
-                        Tone::Quiet,
-                        cx,
-                        |s, w, cx| {
+                    .child(
+                        self.button("theme", theme, Some(symbol), Tone::Quiet, cx, |s, w, cx| {
                             s.prefs.theme = match s.prefs.theme {
                                 Theme::System => Theme::Dark,
                                 Theme::Dark => Theme::Light,
@@ -198,8 +196,10 @@ impl Desktop {
                             };
                             s.theme(w, cx);
                             s.save();
-                        },
-                    ))
+                        })
+                        .w(px(theme_width))
+                        .justify_start(),
+                    )
                     .child(self.button(
                         "language",
                         self.t("English", "简体中文"),
@@ -594,9 +594,9 @@ impl Desktop {
             let (id, icon) = match action {
                 Action::Start => ("start", I::CirclePlay),
                 Action::Stop => ("stop", I::CircleStop),
-                Action::Restart => ("restart", I::ListRestart),
+                Action::Restart => ("restart", I::RotateCw),
                 Action::Enable => ("enable", I::CircleCheck),
-                Action::Disable => ("disable", I::CircleDashed),
+                Action::Disable => ("disable", I::Ban),
             };
             let tone = if self.loading || self.busy {
                 Tone::Disabled
