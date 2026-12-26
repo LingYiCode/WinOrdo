@@ -910,6 +910,7 @@ impl Render for Shell {
         self.motion.observe(
             self.page.tab_page(),
             usize::from(self.page != self.page.tab_page()),
+            window.last_input_was_keyboard() || self.page == Page::Search,
         );
         self.advance_guide(window, cx);
         self.sync_refresh_timer(cx);
@@ -918,7 +919,6 @@ impl Render for Shell {
         let c = self.c;
         let content = match self.page {
             Page::Home if preview || (self.loading && self.data.collected_at == 0) => {
-            window.last_input_was_keyboard() || self.page == Page::Search,
                 self.loading_view(preview)
             }
             Page::Home => self.dashboard(window, cx),
