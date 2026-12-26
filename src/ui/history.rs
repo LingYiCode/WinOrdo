@@ -67,6 +67,9 @@ pub(super) struct Pager {
     pub(super) older: bool,
     pub(super) reading: bool,
     generation: u64,
+    // The detail scroll container is keyed by record. Keep the two version
+    // controls' focus handles outside that subtree when changing records.
+    version_focus: std::cell::OnceCell<[FocusHandle; 2]>,
 }
 
 impl Pager {
@@ -106,6 +109,7 @@ impl Shell {
         self.history.older = false;
         self.history.reading = false;
         self.history.generation += 1;
+        self.history.version_focus.take();
         self.history_id = None;
         self.records.clear();
     }
@@ -523,6 +527,10 @@ impl Shell {
 
     fn history_versions(&self, versions: Versions, cx: &Cx) -> Div {
         let c = self.c;
+        let [older_focus, newer_focus] = self
+            .history
+            .version_focus
+            .get_or_init(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true)));
         let mut row = line()
             .child(
                 text(
@@ -538,18 +546,20 @@ impl Shell {
                 .font_features(design::tabular()),
             )
             .child(spacer());
-        for (id, label, glyph, destination) in [
+        for (id, label, glyph, destination, focus) in [
             (
                 "older-version",
                 self.t("上一版", "Older"),
                 I::ChevronLeft,
                 versions.older,
+                older_focus,
             ),
             (
                 "newer-version",
                 self.t("下一版", "Newer"),
                 I::ChevronRight,
                 versions.newer,
+                newer_focus,
             ),
         ] {
             row = row.child(
@@ -563,6 +573,9 @@ impl Shell {
                         s.list_cursor = Some(index);
                         s.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
                     }
+                })
+                .when(destination.is_some() && self.history_ready(), |el| {
+                    el.track_focus(focus)
                 })
                 .h(px(26.))
                 .px(px(4.)),
