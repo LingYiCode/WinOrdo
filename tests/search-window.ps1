@@ -531,6 +531,8 @@ public static class WinOrdoSearchTest {
         focus(615,277,90,"Dark theme");
         Tabs(child,3);
         focus(663,280,50,"Reduced motion");
+        // The scrollbar must stay to the right of the gap between theme and motion controls.
+        if (Region(child,722,265,5,4,true)!=1) throw new Exception("Guide scrollbar overlaps the controls.");
         Key(child,27);
     }
 

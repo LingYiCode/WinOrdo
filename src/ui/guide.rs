@@ -477,7 +477,10 @@ impl Shell {
 
     fn guide_pages(&self, tour: &Tour, cx: &Cx) -> Div {
         let frame = tour.frame;
-        let mut pages = stack().relative().flex_1().overflow_hidden();
+        // Borrow space from the panel inset for the scrollbar. Keep the
+        // content aligned with the fixed header and footer.
+        let gutter = px(16.);
+        let mut pages = stack().relative().flex_1().mr(-gutter).overflow_hidden();
         for (i, step) in STEPS.into_iter().enumerate() {
             let weight = frame.weights[i];
             if weight == 0. {
@@ -495,6 +498,7 @@ impl Shell {
                     .child(
                         stack()
                             .size_full()
+                            .pr(gutter)
                             .overflow_y_scrollbar()
                             .id(("tour-body", i))
                             .child(self.welcome_body(step, tour, cx).flex_shrink_0()),
