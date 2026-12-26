@@ -39,6 +39,7 @@ using System.Threading;
 
 public static class WinOrdoSearchTest {
     struct Rect { public int X,Y,W,H; }
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point point);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect area);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", EntryPoint="PostMessageW", ExactSpelling=true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -509,6 +510,23 @@ public static class WinOrdoSearchTest {
         Click(child,area.W-(int)(40*dpi),(int)(74*dpi)); // Settings
         Key(child,35); // End
         focus(40,252,125,"About category");
+        // WM_MOUSEWHEEL takes screen coordinates. Post only to this background window.
+        var wheel = new Point((int)(72*dpi),(int)(217*dpi));
+        Send(child,0x200,0,(wheel.X & 65535) | (wheel.Y<<16));
+        if (!ClientToScreen(h,ref wheel)) throw new Exception("Missing settings window.");
+        Thread.Sleep(200);
+        for (int tick=0; tick<7; tick++) {
+            if (GetForegroundWindow()==h) throw new Exception("Test received foreground focus.");
+            Send(child,0x20A,120<<16,(wheel.X & 65535) | (wheel.Y<<16));
+            Thread.Sleep(72);
+        }
+        Send(child,0x200,0,5 | (5<<16));
+        Thread.Sleep(610);
+        // The blank right side of About loses its selection tint after scrolling away.
+        if (Region(child,155,263,14,12,true)!=1) throw new Exception("Cannot scroll away from About.");
+        Tabs(child,15);
+        focus(40,252,125,"About after manual scrolling");
+
         Click(child,area.W-(int)(92*dpi),(int)(235*dpi)); // Local release notes
         Func<long> title = () => Region(child,145,47,148,24);
         Func<long> paragraph = () => Region(child,111,98,272,33);

@@ -304,7 +304,8 @@ impl Shell {
                         s.preferences.by_keyboard = false;
                         s.open_setting(section, w, cx);
                         cx.notify();
-                    })),
+                    }))
+                    .map(reveal_on_focus),
             );
         }
         let categories = stack()
