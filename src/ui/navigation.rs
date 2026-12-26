@@ -515,3 +515,56 @@ impl Shell {
             .child(tools)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::AssetSource;
+
+    #[test]
+    fn every_page_loads_two_distinct_self_contained_navigation_icons() {
+        let mut listed = Assets
+            .list("navigation/")
+            .unwrap()
+            .into_iter()
+            .map(|name| name.to_string())
+            .collect::<BTreeSet<_>>();
+        let mut artwork = BTreeSet::new();
+        let mut view_boxes = BTreeSet::new();
+        for page in NAV.into_iter().chain([Page::Settings, Page::Search]) {
+            let pair = ICONS[page.tab_page() as usize];
+            for ((path, bytes), state) in pair.into_iter().zip(["_regular.svg", "_filled.svg"]) {
+                assert!(path.ends_with(state), "wrong state for {page:?}: {path}");
+                assert!(listed.remove(path), "missing or reused icon: {path}");
+                let loaded = Assets.load(path).unwrap().unwrap();
+                assert!(loaded.as_ref() == bytes, "wrong asset for {path}");
+                assert!(artwork.insert(bytes), "duplicate artwork: {path}");
+
+                let svg = std::str::from_utf8(bytes).unwrap();
+                let doc = roxmltree::Document::parse(svg).unwrap();
+                let root = doc.root_element();
+                assert!(
+                    root.has_tag_name(("http://www.w3.org/2000/svg", "svg")),
+                    "{path}"
+                );
+                view_boxes.insert(root.attribute("viewBox").expect(path).to_owned());
+                assert!(
+                    root.children().any(|node| node.is_element()),
+                    "empty icon: {path}"
+                );
+                for attr in root.descendants().flat_map(|node| node.attributes()) {
+                    assert!(
+                        attr.name() != "href" && !attr.value().contains("url("),
+                        "resource reference in {path}"
+                    );
+                }
+            }
+        }
+        assert!(listed.is_empty(), "unmapped navigation icons: {listed:?}");
+        assert_eq!(
+            view_boxes.len(),
+            1,
+            "inconsistent icon bounds: {view_boxes:?}"
+        );
+    }
+}
