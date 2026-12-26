@@ -16,10 +16,45 @@ use winordo::{
 
 const MINUTES: [i64; 3] = [5, 15, 60];
 
+struct TraceSession {
+    _task: gpui::Task<()>,
+    watch: Rc<Watch>,
+    ready: bool,
+    progress_focus: FocusHandle,
+    stop_focus: FocusHandle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TracePhase {
+    Idle,
+    Connecting,
+    Watching,
+    Stopping,
+}
+
+impl TracePhase {
+    fn from_session(session: Option<(bool, bool)>) -> Self {
+        let Some((ready, stopping)) = session else {
+            return Self::Idle;
+        };
+        // Ready may arrive after the user has already cancelled the connection.
+        if stopping {
+            Self::Stopping
+        } else if ready {
+            Self::Watching
+        } else {
+            Self::Connecting
+        }
+    }
+
+    fn can_stop(self) -> bool {
+        matches!(self, Self::Connecting | Self::Watching)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Trace {
-    session: Option<(gpui::Task<()>, Rc<Watch>)>,
-    ready: bool,
+    session: Option<TraceSession>,
     remaining: u64,
     flashes: Vec<Flash>,
     focus: Option<usize>,
@@ -40,6 +75,10 @@ impl Trace {
         self.session.is_some()
     }
 
+    fn phase(&self) -> TracePhase {
+        TracePhase::from_session(self.session.as_ref().map(|s| (s.ready, s.watch.stopping())))
+    }
+
     fn flash(&self) -> Option<&Flash> {
         self.focus.and_then(|i| self.flashes.get(i))
     }
@@ -56,12 +95,6 @@ impl Trace {
             self.focus = self.flashes.len().checked_sub(1);
             self.pinned = None;
         }
-    }
-
-    fn stopping(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|(_, watch)| watch.stopping())
     }
 
     fn countdown(&self) -> String {
@@ -86,7 +119,7 @@ fn time_ms(f: &Flash) -> String {
 }
 
 impl Shell {
-    fn start_watch(&mut self, cx: &mut Cx) {
+    fn start_watch(&mut self, w: &mut Window, cx: &mut Cx) {
         if self.trace.active() {
             return;
         }
@@ -97,8 +130,9 @@ impl Shell {
                 return;
             }
         };
-        self.trace.ready = false;
+        self.focus.focus(w, cx);
         self.trace.remaining = watch.remaining();
+        let window = w.window_handle();
         let executor = cx.background_executor().clone();
         let mut due = None;
         let mut first_in_session = true;
@@ -120,7 +154,9 @@ impl Shell {
                     loop {
                         match watch.reports.try_recv() {
                             Ok(Report::Ready) => {
-                                s.trace.ready = true;
+                                if let Some(session) = &mut s.trace.session {
+                                    session.ready = true;
+                                }
                                 changed = true;
                             }
                             Ok(Report::Observed(flash)) => {
@@ -159,8 +195,16 @@ impl Shell {
                     }
                     if done {
                         let stopped = watch.stopping();
-                        s.trace.session = None;
-                        s.trace.ready = false;
+                        // Expiry removes both controls. Leave unrelated input alone.
+                        if let Some(session) = s.trace.session.take() {
+                            let _ = window.update(cx, |_, w, cx| {
+                                if session.stop_focus.is_focused(w)
+                                    || session.progress_focus.is_focused(w)
+                                {
+                                    s.focus.focus(w, cx);
+                                }
+                            });
+                        }
                         if stopped && !s.trace.flashes.is_empty() && s.dialog.is_none() {
                             s.refresh(cx);
                         }
@@ -186,18 +230,57 @@ impl Shell {
                 }
             }
         });
-        self.trace.session = Some((task, watch));
+        self.trace.session = Some(TraceSession {
+            _task: task,
+            watch,
+            ready: false,
+            progress_focus: cx.focus_handle().tab_stop(true),
+            stop_focus: cx.focus_handle().tab_stop(true),
+        });
         cx.notify();
     }
 
-    fn stop_watch(&mut self, cx: &mut Cx) {
-        if let Some((_, watch)) = &self.trace.session {
-            watch.stop();
+    fn stop_watch(&mut self, w: &mut Window, cx: &mut Cx) {
+        if let Some(session) = &self.trace.session
+            && self.trace.phase().can_stop()
+        {
+            self.focus.focus(w, cx);
+            session.watch.stop();
             cx.notify();
         }
     }
 
+    fn trace_stop_button(&self, session: &TraceSession, cx: &Cx) -> Stateful<Div> {
+        let label = self.t("停止", "Stop");
+        let (id, title) = if self.page == Page::Trace {
+            ("end-watch", format!("{label}  {}", self.trace.countdown()))
+        } else {
+            ("trace-stop", label.to_owned())
+        };
+        self.button(
+            id,
+            title,
+            Some(I::CircleStop),
+            Tone::Danger,
+            cx,
+            Self::stop_watch,
+        )
+        .when_else(
+            self.trace.phase().can_stop(),
+            |button| button.track_focus(&session.stop_focus),
+            |button| {
+                button
+                    .opacity(0.45)
+                    .cursor_default()
+                    .aria_description(self.t("不可用", "Unavailable"))
+            },
+        )
+    }
+
     pub(super) fn trace_status(&self, cx: &Cx) -> Div {
+        let Some(session) = &self.trace.session else {
+            return line();
+        };
         if self.page == Page::Trace {
             // The banner already has a stop control and timer. Keep the
             // footer action available on every other page during a trace.
@@ -217,30 +300,28 @@ impl Shell {
         line()
             .gap_1()
             .child(dot(self.c.bad))
-            .child(self.button(
-                "trace-progress",
-                format!(
-                    "{}  {}  ·  {}",
-                    self.t("捕捉中", "Tracing"),
-                    self.trace.countdown(),
-                    self.trace.flashes.len()
-                ),
-                None,
-                Tone::Quiet,
-                cx,
-                |s, w, cx| s.navigate(Page::Trace, w, cx),
-            ))
             .child(
                 self.button(
-                    "trace-stop",
-                    self.t("停止", "Stop"),
-                    Some(I::CircleStop),
-                    Tone::Danger,
+                    "trace-progress",
+                    format!(
+                        "{}  {}  ·  {}",
+                        match self.trace.phase() {
+                            TracePhase::Connecting => self.t("连接中", "Starting"),
+                            TracePhase::Stopping => self.t("停止中", "Stopping"),
+                            _ => self.t("捕捉中", "Tracing"),
+                        },
+                        self.trace.countdown(),
+                        self.trace.flashes.len()
+                    ),
+                    None,
+                    Tone::Quiet,
                     cx,
-                    |s, _, cx| s.stop_watch(cx),
+                    |s, w, cx| s.navigate(Page::Trace, w, cx),
                 )
-                .h(px(24.)),
+                .track_focus(&session.progress_focus)
+                .aria_description(self.t("打开闪窗排查", "Open window trace")),
             )
+            .child(self.trace_stop_button(session, cx).h(px(24.)))
     }
 
     pub(super) fn rebuild_trace(&mut self, reset: bool) {
@@ -316,14 +397,13 @@ impl Shell {
     fn trace_banner(&self, cx: &Cx) -> Div {
         let c = self.c;
         let active = self.trace.active();
-        let title = if !active {
-            self.t("捕捉下一次闪窗", "Trace the next pop-up")
-        } else if self.trace.stopping() {
-            self.t("正在结束捕捉…", "Finishing trace…")
-        } else if !self.trace.ready {
-            self.t("正在连接窗口事件…", "Connecting to window events…")
-        } else {
-            self.t("正在等待短暂出现的窗口", "Watching for short-lived windows")
+        let title = match self.trace.phase() {
+            TracePhase::Idle => self.t("捕捉下一次闪窗", "Trace the next pop-up"),
+            TracePhase::Stopping => self.t("正在结束捕捉…", "Finishing trace…"),
+            TracePhase::Connecting => self.t("正在连接窗口事件…", "Connecting to window events…"),
+            TracePhase::Watching => {
+                self.t("正在等待短暂出现的窗口", "Watching for short-lived windows")
+            }
         };
         let copy=self.t("仅捕捉 5 秒内消失的顶层窗口。时间、进程和路径只存内存，不读取标题或屏幕。",
             "Top-level windows visible for up to 5 s. Times, processes and paths stay in memory. No titles or screenshots.");
@@ -352,15 +432,8 @@ impl Shell {
                     .child(text(copy, 12., c.muted)),
             );
         let bar = bar.child(
-            if active {
-                self.button(
-                    "end-watch",
-                    format!("{}  {}", self.t("停止", "Stop"), self.trace.countdown()),
-                    Some(I::CircleStop),
-                    Tone::Danger,
-                    cx,
-                    |s, _, cx| s.stop_watch(cx),
-                )
+            if let Some(session) = &self.trace.session {
+                self.trace_stop_button(session, cx)
             } else {
                 self.button(
                     "begin-watch",
@@ -368,8 +441,11 @@ impl Shell {
                     Some(I::CirclePlay),
                     Tone::Primary,
                     cx,
-                    |s, _, cx| s.start_watch(cx),
+                    Self::start_watch,
                 )
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(|style| style.border_color(c.text))
             }
             .w(px(if self.en() { 136. } else { 126. }))
             .font_features(design::tabular()),
@@ -1137,6 +1213,24 @@ impl Shell {
 mod tests {
     use super::*;
     use winordo::investigation::Owner;
+
+    #[test]
+    fn connecting_and_watching_can_both_be_stopped_once() {
+        for (ready, expected) in [
+            (false, TracePhase::Connecting),
+            (true, TracePhase::Watching),
+        ] {
+            let phase = TracePhase::from_session(Some((ready, false)));
+            assert_eq!(phase, expected);
+            assert!(phase.can_stop());
+            let stopping = TracePhase::from_session(Some((ready, true)));
+            assert_eq!(stopping, TracePhase::Stopping);
+            assert!(!stopping.can_stop());
+        }
+        let idle = TracePhase::from_session(None);
+        assert_eq!(idle, TracePhase::Idle);
+        assert!(!idle.can_stop());
+    }
 
     #[test]
     fn history_mode_shows_total_instead_of_a_nonexistent_window_zero() {
