@@ -1,6 +1,6 @@
 //! Settings has its own navigation rail. Only the active pane is built.
 use super::*;
-use gpui::{Role, relative};
+use gpui::{Pixels, Role, ScrollHandle, relative};
 use gpui_kit::component::kbd::Kbd;
 use settings::REFRESH_INTERVALS;
 
@@ -90,6 +90,8 @@ impl Section {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) active: Section,
+    categories: ScrollHandle,
+    revealed_at_height: Option<Pixels>,
     hover: Option<Section>,
     sequence: usize,
     change: PaneChange,
@@ -108,7 +110,18 @@ enum PaneChange {
 }
 
 impl Panel {
+    // Reveal a selection once, including after a resize. Subsequent redraws must
+    // leave the wheel free to reach categories outside the current viewport.
+    fn category_target(&mut self, viewport_height: Pixels) -> Option<usize> {
+        if self.revealed_at_height.replace(viewport_height) == Some(viewport_height) {
+            return None;
+        }
+        // The animated marker is the first direct child of the scroll area.
+        Some(1 + self.active as usize)
+    }
+
     pub(super) fn select(&mut self, target: Section, within: bool, keyboard: bool) {
+        self.revealed_at_height = None;
         self.hover = None;
         self.refreshed = None;
         self.by_keyboard = keyboard;
@@ -136,7 +149,9 @@ impl Shell {
         } else if self.preferences.active != section {
             self.visits.push(self.current_view(cx));
         } else {
+            self.preferences.revealed_at_height = None;
             self.focus.focus(w, cx);
+            cx.notify();
             return;
         }
         self.preferences
@@ -184,6 +199,7 @@ impl Shell {
                 }
                 self.focus.focus(w, cx);
                 self.preferences.by_keyboard = true;
+                self.preferences.revealed_at_height = None;
             }
             "enter" if self.focus.is_focused(w) && section == Section::Motion => {
                 self.preferences.demo = !self.preferences.demo;
@@ -197,9 +213,12 @@ impl Shell {
         true
     }
 
-    fn sidebar(&self, w: &mut Window, cx: &mut Cx) -> Div {
+    fn sidebar(&mut self, w: &mut Window, cx: &mut Cx) -> Div {
         let c = self.c;
         let active = self.preferences.active;
+        if let Some(target) = self.preferences.category_target(w.viewport_size().height) {
+            self.preferences.categories.scroll_to_item(target);
+        }
         let height = if self.short { 42. } else { 47. };
         let stride = height + 4.;
         let position = motion::position(
@@ -218,7 +237,7 @@ impl Shell {
             .rounded(px(8.))
             .bg(c.tint)
             .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(c.accent));
-        let mut nav = stack().relative().gap(px(4.)).flex_shrink_0().child(marker);
+        let mut nav = stack().relative().gap(px(4.)).flex_1().child(marker);
         for (i, section) in Section::ALL.into_iter().enumerate() {
             let chosen = section == active;
             let hot = motion::hover(
@@ -279,6 +298,17 @@ impl Shell {
                     })),
             );
         }
+        let categories = stack()
+            .relative()
+            .flex_1()
+            .child(
+                nav.id("settings-categories")
+                    .role(Role::TabList)
+                    .aria_label(self.t("设置分类", "Settings menu"))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.preferences.categories),
+            )
+            .vertical_scrollbar(&self.preferences.categories);
         let replay = self.t("首次使用引导", "Welcome tour");
         self.panel()
             .flex_shrink_0()
@@ -286,19 +316,16 @@ impl Shell {
             .p(px(10.))
             .child(
                 text(self.t("设置分类", "Settings menu"), 12., c.muted)
+                    .flex_shrink_0()
                     .px_3()
                     .py_2()
                     .mb_1(),
             )
-            .child(
-                nav.id("settings-categories")
-                    .role(Role::TabList)
-                    .aria_label(self.t("设置分类", "Settings menu")),
-            )
-            .child(spacer())
+            .child(categories)
             .child(self.divider())
             .child(
                 line()
+                    .flex_shrink_0()
                     .mt_2()
                     .id("tour-replay")
                     .role(Role::Button)
@@ -323,7 +350,7 @@ impl Shell {
             )
     }
 
-    pub(super) fn settings(&self, w: &mut Window, cx: &mut Cx) -> Div {
+    pub(super) fn settings(&mut self, w: &mut Window, cx: &mut Cx) -> Div {
         let section = self.preferences.active;
         let c = self.c;
         let inner = match section {
@@ -425,5 +452,24 @@ mod tests {
         assert_eq!(panel.change, PaneChange::Keyboard);
         panel.select(Section::Appearance, true, false);
         assert_eq!(panel.change, PaneChange::Pointer(-1.));
+    }
+
+    #[test]
+    fn categories_reveal_navigation_and_resize_without_undoing_manual_scroll() {
+        let mut panel = Panel::default();
+        let short = px(396.);
+        assert_eq!(panel.category_target(short), Some(1));
+        for (target, within, keyboard, child) in [
+            (Section::About, true, true, 6),
+            (Section::Data, true, true, 5),
+            (Section::Appearance, true, true, 1),
+            (Section::About, false, false, 6),
+        ] {
+            panel.select(target, within, keyboard);
+            assert_eq!(panel.category_target(short), Some(child));
+            assert_eq!(panel.category_target(short), None);
+        }
+        assert_eq!(panel.category_target(px(428.)), Some(6));
+        assert_eq!(panel.category_target(px(428.)), None);
     }
 }
