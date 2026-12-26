@@ -176,21 +176,33 @@ x11.XOpenDisplay.restype = x11.XGetImage.restype = c.c_void_p
 display = c.c_void_p(x11.XOpenDisplay(None))
 assert display
 
-def body(*keys):
+def body(*keys, region=(156, 80, 440, 220)):
     assert int(subprocess.check_output(["xdotool", "getwindowfocus"])) == wid
     if keys:
         subprocess.run(["xdotool", "key", "--delay", "100", *keys], check=True)
     time.sleep(0.4)
     # Sample the interior of this window only, excluding the footer and scrollbar.
-    image = c.c_void_p(x11.XGetImage(display, c.c_ulong(wid), 156, 80, 440, 220, c.c_ulong(-1), 2))
+    _, _, width, height = region
+    image = c.c_void_p(x11.XGetImage(display, c.c_ulong(wid), *region, c.c_ulong(-1), 2))
     assert image
     try:
-        return [x11.XGetPixel(image, x, y) for y in range(0, 220, 4) for x in range(0, 440, 4)]
+        return [x11.XGetPixel(image, x, y) for y in range(0, height, 4) for x in range(0, width, 4)]
     finally:
         x11.XDestroyImage(image)
 
 def changed(a, b):
     return sum(x != y for x, y in zip(a, b)) > len(a) // 20
+
+# Only the right-hand properties below the fixed action row. This fixture
+# spans several pages, so End must go farther than a single Page Down.
+properties = (394, 262, 252, 68)
+summary = body(region=properties)
+page = body("Page_Down", region=properties)
+assert changed(summary, page), "Page Down did not scroll unit properties"
+last = body("End", region=properties)
+assert changed(page, last), "End did not advance past the first page of properties"
+assert not changed(last, body("Page_Down", region=properties)), "End did not reach the last property"
+assert not changed(summary, body("Home", region=properties)), "Home did not restore the unit summary"
 
 preview = ("ctrl+f", "Tab", "Tab", "Return")  # Enable
 initial = body()

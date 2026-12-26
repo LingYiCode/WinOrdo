@@ -15,8 +15,8 @@ pub(super) use cli::run;
 use cli::{Filter, Options};
 use common::*;
 use gpui::{
-    Bounds, Context, Div, Entity, FocusHandle, ScrollStrategy, UniformListScrollHandle, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    Bounds, Context, Div, Entity, FocusHandle, Focusable, ScrollStrategy, UniformListScrollHandle,
+    Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_kit::component::{
     self, Theme as KitTheme, ThemeMode, TitleBar,
@@ -196,6 +196,12 @@ impl Results {
     }
 }
 
+fn property_reading_key(key: &gpui::Keystroke, editing: bool) -> bool {
+    !editing
+        && !key.modifiers.modified()
+        && matches!(key.key.as_str(), "pageup" | "pagedown" | "home" | "end")
+}
+
 struct Desktop {
     dir: Option<PathBuf>,
     prefs: Preferences,
@@ -209,6 +215,7 @@ struct Desktop {
     selected: Option<usize>,
     hot_button: Option<&'static str>,
     scroll: UniformListScrollHandle,
+    detail_scroll: gpui::ScrollHandle,
     loading: bool,
     busy: bool,
     confirmation: Option<Change>,
@@ -262,6 +269,7 @@ impl Desktop {
             selected: None,
             hot_button: None,
             scroll: UniformListScrollHandle::new(),
+            detail_scroll: gpui::ScrollHandle::new(),
             loading: false,
             busy: false,
             confirmation: None,
@@ -347,6 +355,7 @@ impl Desktop {
         }
         self.selected = next;
         self.detail_generation += 1;
+        self.detail_scroll.set_offset(Default::default());
         self.detail = None;
         cx.notify();
         let Some(unit) = self.selected_unit() else {
@@ -526,6 +535,10 @@ impl Desktop {
                 self.select(Some(self.results.rows[row]), cx);
                 self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
             }
+            _ if property_reading_key(key, self.search.focus_handle(cx).is_focused(window)) => {
+                scroll_dialog_body(&self.detail_scroll, &key.key);
+                cx.notify();
+            }
             _ => return,
         }
         window.prevent_default();
@@ -536,6 +549,23 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_paging_preserves_search_editing_and_unit_navigation() {
+        for name in ["pageup", "pagedown", "home", "end"] {
+            let mut key = gpui::Keystroke::parse(name).unwrap();
+            assert!(property_reading_key(&key, false));
+            assert!(!property_reading_key(&key, true));
+            key.modifiers.shift = true;
+            assert!(!property_reading_key(&key, false));
+        }
+        for name in ["up", "down", "tab", "enter"] {
+            assert!(!property_reading_key(
+                &gpui::Keystroke::parse(name).unwrap(),
+                false
+            ));
+        }
+    }
 
     #[test]
     fn settings_fallback_warns_only_on_errors_and_save_preserves_action_feedback() {

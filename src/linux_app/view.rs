@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Focusable, Hsla, SharedString, Stateful, rgb, uniform_list};
+use gpui::{Hsla, SharedString, Stateful, rgb, uniform_list};
 use gpui_kit::{
     assets::IconName as I,
     component::{
@@ -931,7 +931,7 @@ impl Desktop {
     fn inspector(&self, width: f32, cx: &Cx) -> Div {
         let c = self.colors;
         let mut panel = self.frame().w(px(width)).flex_shrink_0();
-        let mut body = stack().flex_1().gap_3().p_4();
+        let mut body = stack().flex_none().gap_3().p_4();
         if let Some(feedback) = &self.feedback {
             body = body.child(self.feedback(feedback, cx));
         }
@@ -988,9 +988,19 @@ impl Desktop {
                 c.muted,
             ));
         }
-        let details = body
-            .overflow_y_scrollbar()
-            .id(("inspector", self.detail_generation));
+        let details = stack()
+            .relative()
+            .flex_1()
+            .child(
+                stack()
+                    .id(("inspector", self.detail_generation))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.detail_scroll)
+                    .child(body),
+            )
+            .vertical_scrollbar(&self.detail_scroll);
         if let Some(unit) = self.selected_unit() {
             panel.child(feedback::reveal(
                 SharedString::from(unit.name.clone()),
