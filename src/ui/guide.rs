@@ -440,7 +440,7 @@ impl Shell {
                     tile = tile.child(
                         div().absolute().opacity(weight).child(
                             satellites[i][index]
-                                .fluent(true, 11. + 11. * weight, rgb(0x235cca).into())
+                                .page_icon(true, 11. + 11. * weight, rgb(0x235cca).into())
                                 .relative()
                                 .top(px(17. * (i as f32 - pos))),
                         ),

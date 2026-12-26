@@ -183,7 +183,7 @@ impl Shell {
                     .justify_center()
                     .rounded(px(15.))
                     .bg(c.tint)
-                    .child(page.fluent(true, 26., c.accent)),
+                    .child(page.page_icon(true, 26., c.accent)),
             )
             .child(strong(hint, 18., c.text))
             .child(text(
@@ -488,7 +488,7 @@ impl Palette {
                 }
             }))
             .active(|el| el.opacity(0.85))
-            .child(page.fluent(active, 19., if active { c.accent } else { c.muted }))
+            .child(page.page_icon(active, 19., if active { c.accent } else { c.muted }))
             .child(
                 stack()
                     .flex_1()

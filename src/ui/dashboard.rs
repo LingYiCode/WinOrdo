@@ -294,9 +294,9 @@ impl Shell {
                     .gap_2()
                     .h(px(if self.short { 32. } else { 38. }))
                     .child(if upcoming {
-                        Page::Calendar.fluent(true, 18., c.accent)
+                        Page::Calendar.page_icon(true, 18., c.accent)
                     } else {
-                        Page::Timeline.fluent(true, 18., c.accent)
+                        Page::Timeline.page_icon(true, 18., c.accent)
                     })
                     .child(strong(title, 16., c.text))
                     .child(spacer())

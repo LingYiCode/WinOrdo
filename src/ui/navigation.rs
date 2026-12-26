@@ -16,15 +16,21 @@ pub(super) struct View {
 }
 
 macro_rules! glyph_pair {
-    ($path:literal) => {
+    ($name:literal) => {
         [
             (
-                concat!($path, "_20_regular.svg"),
-                include_bytes!(concat!("../../assets/", $path, "_20_regular.svg")).as_slice(),
+                concat!("navigation/", $name, "_20_regular.svg"),
+                include_bytes!(concat!(
+                    "../../assets/navigation/",
+                    $name,
+                    "_20_regular.svg"
+                ))
+                .as_slice(),
             ),
             (
-                concat!($path, "_20_filled.svg"),
-                include_bytes!(concat!("../../assets/", $path, "_20_filled.svg")).as_slice(),
+                concat!("navigation/", $name, "_20_filled.svg"),
+                include_bytes!(concat!("../../assets/navigation/", $name, "_20_filled.svg"))
+                    .as_slice(),
             ),
         ]
     };
@@ -33,16 +39,16 @@ macro_rules! glyph_pair {
 type Glyph = (&'static str, &'static [u8]);
 const BRAND: Glyph = ("winordo.png", include_bytes!("../../assets/winordo.png"));
 const ICONS: [[Glyph; 2]; 10] = [
-    glyph_pair!("navigation/overview"),
-    glyph_pair!("navigation/services"),
-    glyph_pair!("navigation/tasks"),
-    glyph_pair!("navigation/calendar"),
-    glyph_pair!("navigation/dependencies"),
-    glyph_pair!("navigation/activity"),
-    glyph_pair!("navigation/optimizer"),
-    glyph_pair!("navigation/snapshots"),
-    glyph_pair!("fluent/settings"),
-    glyph_pair!("fluent/search"),
+    glyph_pair!("overview"),
+    glyph_pair!("services"),
+    glyph_pair!("tasks"),
+    glyph_pair!("calendar"),
+    glyph_pair!("dependencies"),
+    glyph_pair!("activity"),
+    glyph_pair!("optimizer"),
+    glyph_pair!("snapshots"),
+    glyph_pair!("settings"),
+    glyph_pair!("search"),
 ];
 
 pub(super) fn glyphs() -> impl Iterator<Item = Glyph> {
@@ -57,7 +63,7 @@ pub(super) fn brand_icon(side: f32) -> gpui::Img {
 }
 
 impl Page {
-    pub(super) fn fluent(self, filled: bool, size: f32, color: Hsla) -> Svg {
+    pub(super) fn page_icon(self, filled: bool, size: f32, color: Hsla) -> Svg {
         svg()
             .path(ICONS[self.tab_page() as usize][filled as usize].0)
             .size(px(size))
@@ -231,7 +237,7 @@ impl Shell {
             .h(px(design::CONTROL_HEIGHT))
             .rounded(px(design::RADIUS_CONTROL))
             .bg(c.hover.alpha(hover))
-            .child(page.fluent(active, design::NAV_ICON_SIZE, fg))
+            .child(page.page_icon(active, design::NAV_ICON_SIZE, fg))
             .when(!icons_only, |el| {
                 el.child(
                     text(

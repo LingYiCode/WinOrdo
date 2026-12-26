@@ -339,7 +339,7 @@ impl Shell {
                     .justify_center()
                     .rounded(px(19.))
                     .bg(c.tint)
-                    .child(Page::History.fluent(true, 32., c.accent)),
+                    .child(Page::History.page_icon(true, 32., c.accent)),
             )
             .child(strong(
                 self.t("还没有配置快照", "No snapshots yet"),
