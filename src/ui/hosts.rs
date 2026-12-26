@@ -28,6 +28,20 @@ const KEYS: [&str; 7] = [
 const MIN: [f32; 7] = [136., 80., 98., 123., 134., 82., 144.];
 const INITIAL: [f32; 7] = [200., 92., 131., 148., 174., 98., 332.];
 
+// The shell captures keys before the focused control receives them. Only the
+// table and page own chart shortcuts. Search also supports result navigation.
+fn host_shortcut(key: &gpui::Keystroke, table_or_page: bool, search: bool) -> bool {
+    match key.key.as_str() {
+        "left" | "right" => {
+            table_or_page && !key.modifiers.alt && !key.modifiers.control && !key.modifiers.platform
+        }
+        "up" | "down" | "pageup" | "pagedown" | "enter" => {
+            (table_or_page || search) && !key.modifiers.modified()
+        }
+        _ => false,
+    }
+}
+
 fn host_count(visible: usize, total: usize, range: bool, en: bool) -> String {
     let unit = match (range, en, total) {
         (false, false, _) => "进程",
@@ -692,11 +706,16 @@ impl Shell {
     }
 
     pub(super) fn host_key(&mut self, key: &gpui::Keystroke, w: &mut Window, cx: &mut Cx) -> bool {
-        if key.modifiers.alt || key.modifiers.control {
+        let table_or_page =
+            self.focus.is_focused(w) || self.hosts.table.focus_handle(cx).is_focused(w);
+        if !host_shortcut(
+            key,
+            table_or_page,
+            self.search.focus_handle(cx).is_focused(w),
+        ) {
             return false;
         }
         if matches!(key.key.as_str(), "left" | "right")
-            && !self.search.focus_handle(cx).is_focused(w)
             && (!self.samples.is_empty() || !self.hosts.live())
         {
             self.move_review(
@@ -799,13 +818,18 @@ impl Shell {
                         Tone::Neutral
                     },
                     cx,
-                    |s, _, cx| {
+                    |s, w, cx| {
                         s.hosts.shared_only = !s.hosts.shared_only;
                         s.sync_table(true, cx);
+                        if !w.last_input_was_keyboard() {
+                            s.focus.focus(w, cx);
+                        }
                     },
                 )
                 .h(px(28.))
-                .aria_selected(self.hosts.shared_only)
+                .focusable()
+                .tab_stop(true)
+                .aria_toggled(self.hosts.shared_only.into())
                 .tooltip(move |w, cx| Tooltip::new(shared_hint).build(w, cx)),
             )
             .when(!range && filtered, |el| {
@@ -848,18 +872,22 @@ impl Shell {
             )
             .when_some(review, |el, r| {
                 let span = r.span();
-                el.child(self.button(
-                    "same-time",
-                    if range {
-                        self.t("同一时段的活动", "Events in range")
-                    } else {
-                        self.t("前后 5 秒的活动", "Events ±5 s")
-                    },
-                    Some(I::Activity),
-                    Tone::Selected,
-                    cx,
-                    move |s, w, cx| s.related_events(span, w, cx),
-                ))
+                el.child(
+                    self.button(
+                        "same-time",
+                        if range {
+                            self.t("同一时段的活动", "Events in range")
+                        } else {
+                            self.t("前后 5 秒的活动", "Events ±5 s")
+                        },
+                        Some(I::Activity),
+                        Tone::Selected,
+                        cx,
+                        move |s, w, cx| s.related_events(span, w, cx),
+                    )
+                    .focusable()
+                    .tab_stop(true),
+                )
                 .child(self.divider_vertical())
             })
             .when(!paused && !self.compact && frame.at != 0, |el| {
@@ -896,6 +924,11 @@ impl Shell {
                     cx,
                     |s, w, cx| s.toggle_live(w, cx),
                 )
+                .focusable()
+                .tab_stop(true)
+                .when(paused, |button| {
+                    button.focus_visible(move |style| style.border_color(c.text))
+                })
                 .w(px(if self.en() { 136. } else { 104. })),
             );
         let control = DataTable::new(&self.hosts.table)
@@ -930,26 +963,35 @@ impl Shell {
                     c.muted,
                 ))
                 .child(spacer())
-                .child(self.button(
-                    "show-all-hosts",
-                    label,
-                    None,
+                .child(
+                    self.button(
+                        "show-all-hosts",
+                        label,
+                        None,
+                        Tone::Selected,
+                        cx,
+                        |s, w, cx| {
+                            s.hosts.shared_only = false;
+                            s.sync_table(true, cx);
+                            s.focus.focus(w, cx);
+                        },
+                    )
+                    .focusable()
+                    .tab_stop(true),
+                );
+        } else if table.rows.is_empty() && !self.query.is_empty() {
+            bottom = bottom.child(
+                self.button(
+                    "clear-host-query",
+                    self.t("清除搜索", "Clear search"),
+                    Some(I::Close),
                     Tone::Selected,
                     cx,
-                    |s, _, cx| {
-                        s.hosts.shared_only = false;
-                        s.sync_table(true, cx);
-                    },
-                ));
-        } else if table.rows.is_empty() && !self.query.is_empty() {
-            bottom = bottom.child(self.button(
-                "clear-host-query",
-                self.t("清除搜索", "Clear search"),
-                Some(I::Close),
-                Tone::Selected,
-                cx,
-                |s, w, cx| s.clear_query(w, cx),
-            ));
+                    |s, w, cx| s.clear_query(w, cx),
+                )
+                .focusable()
+                .tab_stop(true),
+            );
         } else if let Some(i) = state.selected_row()
             && let Some(h) = table.host(i)
         {
@@ -1001,26 +1043,31 @@ impl Shell {
                             value,
                             timestamp(Some(at), "%H:%M:%S")
                         );
-                        panel = panel.child(self.button(
-                            "host-peak",
-                            label,
-                            Some(I::FileClock),
-                            Tone::Quiet,
-                            cx,
-                            move |s, w, cx| {
-                                s.review_sample(frame.clone(), measure, w, cx);
-                                s.hosts.table.update(cx, |state, cx| {
-                                    let d = state.delegate();
-                                    if let Some(row) = (0..d.rows.len()).position(|j| {
-                                        d.host(j)
-                                            .is_some_and(|v| v.pid == pid && v.usage.birth == birth)
-                                    }) {
-                                        state.set_selected_row(row, cx);
-                                        state.scroll_to_row(row, cx);
-                                    }
-                                });
-                            },
-                        ));
+                        panel = panel.child(
+                            self.button(
+                                "host-peak",
+                                label,
+                                Some(I::FileClock),
+                                Tone::Quiet,
+                                cx,
+                                move |s, w, cx| {
+                                    s.review_sample(frame.clone(), measure, w, cx);
+                                    s.hosts.table.update(cx, |state, cx| {
+                                        let d = state.delegate();
+                                        if let Some(row) = (0..d.rows.len()).position(|j| {
+                                            d.host(j).is_some_and(|v| {
+                                                v.pid == pid && v.usage.birth == birth
+                                            })
+                                        }) {
+                                            state.set_selected_row(row, cx);
+                                            state.scroll_to_row(row, cx);
+                                        }
+                                    });
+                                },
+                            )
+                            .focusable()
+                            .tab_stop(true),
+                        );
                     }
                     panel
                 })
@@ -1045,6 +1092,8 @@ impl Shell {
                         cx,
                         move |s, w, cx| s.open_host(i, w, cx),
                     )
+                    .focusable()
+                    .tab_stop(true)
                     .aria_keyshortcuts("Enter"),
                 );
         } else {
@@ -1129,6 +1178,27 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_shortcuts_do_not_steal_keys_from_navigation_buttons_or_text_editing() {
+        for stroke in ["enter", "up", "down", "pageup", "pagedown"] {
+            let key = gpui::Keystroke::parse(stroke).unwrap();
+            assert!(!host_shortcut(&key, false, false));
+            assert!(host_shortcut(&key, true, false));
+            assert!(host_shortcut(&key, false, true));
+        }
+        for stroke in ["left", "right", "shift-left", "shift-right"] {
+            let key = gpui::Keystroke::parse(stroke).unwrap();
+            assert!(host_shortcut(&key, true, false));
+            assert!(!host_shortcut(&key, false, true));
+            assert!(!host_shortcut(&key, false, false));
+        }
+        for stroke in ["ctrl-left", "alt-right", "shift-up", "tab"] {
+            let key = gpui::Keystroke::parse(stroke).unwrap();
+            assert!(!host_shortcut(&key, false, true));
+            assert!(!host_shortcut(&key, true, false));
+        }
+    }
 
     #[test]
     fn host_counts_show_a_ratio_only_when_some_results_are_hidden() {
