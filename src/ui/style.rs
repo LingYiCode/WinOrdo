@@ -383,7 +383,7 @@ impl Shell {
                     .aria_label(label)
                     .aria_selected(active)
                     .focusable()
-                    .tab_stop(true)
+                    .tab_stop(self.guide.as_ref().is_none_or(|t| t.body_ready()))
                     .h_full()
                     .flex_1()
                     .justify_center()

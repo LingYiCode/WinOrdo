@@ -96,6 +96,21 @@ impl Tour {
         self.phase == Phase::Close
     }
 
+    pub(super) fn controls_visible(&self) -> bool {
+        !self.closing() && self.frame.visibility > 0.
+    }
+
+    // Both slides can be mounted at once. Only the destination may join
+    // the tab order, once it is fully in place. Artwork previews stay live.
+    pub(in crate::ui) fn body_ready(&self) -> bool {
+        self.controls_visible() && self.frame.weights[self.step as usize] == 1.
+    }
+
+    pub(in crate::ui) fn control_key(&self, key: &str, child_focused: bool) -> bool {
+        self.controls_visible()
+            && (key == "tab" || child_focused && matches!(key, "enter" | "space"))
+    }
+
     /// Return whether another frame is needed. Time starts on the first
     /// render, not during application initialization or inventory loading.
     pub fn advance(&mut self, now: Instant, reduced: bool) -> bool {
@@ -150,6 +165,34 @@ impl Tour {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn guide_controls_handle_activation_only_with_focus_and_leave_shortcuts_to_the_tour() {
+        let now = Instant::now();
+        let mut tour = Tour::new();
+        assert!(!tour.body_ready());
+        tour.advance(now, true);
+        assert!(tour.body_ready());
+        for focused in [false, true] {
+            assert!(tour.control_key("tab", focused));
+            for key in ["enter", "space"] {
+                assert_eq!(tour.control_key(key, focused), focused);
+            }
+            for key in ["left", "right", "1", "2", "3", "escape"] {
+                assert!(!tour.control_key(key, focused));
+            }
+        }
+        tour.go(Guide::Explore);
+        assert!(!tour.body_ready());
+        tour.advance(now, true);
+        tour.choose(Goal::Slow);
+        assert!(tour.body_ready());
+        tour.close();
+        assert!(!tour.body_ready());
+        for key in ["tab", "enter", "space"] {
+            assert!(!tour.control_key(key, true));
+        }
+    }
 
     #[test]
     fn the_tour_reverses_from_its_visible_position_and_stops_at_rest() {
@@ -225,9 +268,11 @@ mod tests {
             assert!(weights.iter().any(|&p| p >= 0.5));
             if tick == 150 {
                 assert_eq!(weights, [0., 1., 0.]);
+                assert!(!tour.body_ready());
             }
         }
         assert_eq!(tour.frame.position(), 2.);
+        assert!(tour.body_ready());
     }
 
     #[test]

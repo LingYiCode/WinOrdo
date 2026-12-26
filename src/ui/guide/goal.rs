@@ -92,18 +92,7 @@ impl Goal {
 }
 
 impl Shell {
-    pub(super) fn choose_goal(&mut self, goal: Goal, w: &mut Window, cx: &mut Cx) {
-        if let Some(t) = &mut self.guide
-            && t.step == Guide::Explore
-            && !t.closing()
-        {
-            self.focus.focus(w, cx);
-            t.choose(goal);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn goal_cards(&self, cx: &Cx) -> Div {
+    pub(super) fn goal_cards(&self, ready: bool, cx: &Cx) -> Div {
         let c = self.c;
         let current = self.guide.as_ref().and_then(|t| t.choice);
         let mut choices = stack().gap(px(6.)).w_full();
@@ -129,6 +118,13 @@ impl Shell {
             choices = choices.child(
                 line()
                     .id(("guide-goal", i))
+                    .role(gpui::Role::Button)
+                    .aria_label(name)
+                    .aria_description(note)
+                    .aria_toggled(active.into())
+                    .aria_keyshortcuts(["1", "2", "3"][i])
+                    .focusable()
+                    .tab_stop(ready)
                     .cursor_pointer()
                     .h(px(51.))
                     .w_full()
@@ -138,6 +134,7 @@ impl Shell {
                     .px_3()
                     .bg(if active { c.tint } else { c.surface })
                     .border_color(if active { c.accent } else { c.line })
+                    .focus_visible(|v| v.border_color(c.text))
                     .hover(move |el| {
                         el.border_color(c.accent)
                             .bg(if active { c.tint } else { c.hover })
@@ -151,7 +148,12 @@ impl Shell {
                             .child(text(note, 12., c.muted).truncate()),
                     )
                     .child(mark)
-                    .on_click(cx.listener(move |s, _, w, cx| s.choose_goal(goal, w, cx))),
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(tour) = &mut s.guide {
+                            tour.choose(goal);
+                            cx.notify();
+                        }
+                    })),
             );
         }
         choices

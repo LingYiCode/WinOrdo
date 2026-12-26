@@ -43,7 +43,7 @@ impl Shell {
         if !self.ui.guide_completed {
             self.change_interface(cx, |ui| ui.guide_completed = true);
         }
-        self.focus.focus(w, cx);
+        self.dialog_focus.focus(w, cx);
         cx.notify();
     }
 
@@ -61,13 +61,14 @@ impl Shell {
         if matches!(key, "left" | "right" | "enter") {
             // A Switch that just received focus may disappear on the next page.
             // Return focus to this stable owner before its children are replaced.
-            self.focus.focus(w, cx);
+            self.dialog_focus.focus(w, cx);
         }
         match key {
             "escape" => self.close_guide(w, cx),
             "1" | "2" | "3" if step == Guide::Explore => {
                 let n = usize::from(key.as_bytes()[0] - b'1');
-                self.choose_goal(Goal::ALL[n], w, cx);
+                self.dialog_focus.focus(w, cx);
+                tour.choose(Goal::ALL[n]);
             }
             "left" => tour.go(step.previous()),
             "enter" | "right" => {
@@ -119,7 +120,7 @@ impl Shell {
             ))
     }
 
-    pub(super) fn languages(&self, cx: &Cx) -> Div {
+    fn languages(&self, ready: bool, cx: &Cx) -> Div {
         let mut row = line().gap_2();
         for (index, (language, label)) in [(Language::Zh, "简体中文"), (Language::En, "English")]
             .into_iter()
@@ -141,13 +142,16 @@ impl Shell {
                         s.choose_language(language, w, cx);
                     },
                 )
+                .aria_toggled(selected.into())
+                .focusable()
+                .tab_stop(ready)
                 .flex_1(),
             );
         }
         row
     }
 
-    pub(super) fn themes(&self, cx: &Cx) -> Div {
+    fn themes(&self, ready: bool, cx: &Cx) -> Div {
         let mut row = line().gap_2();
         for (i, (mode, label, img)) in [
             (Theme::System, self.t("跟随系统", "System"), I::Monitor),
@@ -172,15 +176,18 @@ impl Shell {
                         s.choose_theme(mode, w, cx);
                     },
                 )
+                .aria_toggled((mode == self.prefs.theme).into())
+                .focusable()
+                .tab_stop(ready)
                 .flex_1(),
             );
         }
         row
     }
 
-    fn welcome_body(&self, step: Guide, cx: &Cx) -> Div {
+    fn welcome_body(&self, step: Guide, tour: &Tour, cx: &Cx) -> Div {
         let c = self.c;
-        let choice = self.guide.as_ref().and_then(|t| t.choice);
+        let ready = tour.body_ready() && step == tour.step;
         let (title, copy) = match step {
             Guide::Welcome => (
                 self.t("欢迎使用 WinOrdo", "Welcome to WinOrdo"),
@@ -213,18 +220,18 @@ impl Shell {
             Guide::Welcome => {
                 body = body
                     .child(strong("界面语言  /  Language", 13., c.text).mt_2())
-                    .child(self.languages(cx))
+                    .child(self.languages(ready, cx))
                     .child(strong(self.t("外观", "Appearance"), 13., c.text).mt_2())
-                    .child(self.themes(cx))
+                    .child(self.themes(ready, cx))
                     .child(self.motion_options(cx).mt_2());
             }
             Guide::Explore => {
-                body = body.child(self.goal_cards(cx)).child(
+                body = body.child(self.goal_cards(ready, cx)).child(
                     line()
                         .h(px(25.))
                         .child(text(self.t("紧凑列表", "Compact rows"), 13., c.text))
                         .child(spacer())
-                        .child(self.dense_switch(cx)),
+                        .child(self.dense_switch(cx).tab_stop(ready)),
                 );
             }
             Guide::Safety => {
@@ -257,7 +264,7 @@ impl Shell {
                         ),
                     ),
                 ];
-                if let Some(goal) = choice {
+                if let Some(goal) = tour.choice {
                     rows[0] = goal.next_step(self);
                 }
                 for (icon_name, color, label, note) in rows {
@@ -298,7 +305,7 @@ impl Shell {
                             )
                             .flex_1(),
                         )
-                        .child(self.update_switch("guide-update-check", cx)),
+                        .child(self.update_switch("guide-update-check", cx).tab_stop(ready)),
                 );
             }
         }
@@ -485,13 +492,13 @@ impl Shell {
                             .size_full()
                             .overflow_y_scrollbar()
                             .id(("tour-body", i))
-                            .child(self.welcome_body(step, cx).flex_shrink_0()),
+                            .child(self.welcome_body(step, tour, cx).flex_shrink_0()),
                     ),
             );
         }
         // The fixed Back / Next controls remain live throughout the slide.
         // Never let clicks fall through to the outgoing page's controls.
-        if frame.weights[tour.step as usize] < 1. {
+        if !tour.body_ready() {
             pages = pages.child(div().absolute().inset_0().occlude());
         }
         pages
@@ -503,14 +510,30 @@ impl Shell {
         let c = self.c;
         let first = step == Guide::Welcome;
         let last = step == Guide::Safety;
-        let mut progress = line().gap(px(2.));
+        let visible = tour.controls_visible();
+        let mut progress = line()
+            .id("guide-progress")
+            .role(gpui::Role::TabList)
+            .gap(px(2.));
         for (i, target) in STEPS.into_iter().enumerate() {
             let completed: f32 = frame.weights[i..].iter().sum();
             progress = progress.child(
                 line()
                     .id(("guide-goto", i))
+                    .role(gpui::Role::Tab)
+                    .aria_label(match target {
+                        Guide::Welcome => self.t("欢迎", "Welcome"),
+                        Guide::Explore => self.t("选择目标", "Choose a goal"),
+                        Guide::Safety => self.t("安全提示", "Safety"),
+                    })
+                    .aria_selected(target == step)
+                    .focusable()
+                    .tab_stop(visible && target == step)
                     .h(px(24.))
-                    .px(px(3.))
+                    .px(px(2.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(|v| v.border_color(c.accent))
                     .cursor_pointer()
                     .rounded_md()
                     .hover(move |e| e.bg(c.hover))
@@ -518,7 +541,7 @@ impl Shell {
                         if let Some(t) = &mut s.guide {
                             t.go(target);
                         }
-                        s.focus.focus(w, cx);
+                        s.dialog_focus.focus(w, cx);
                         cx.notify();
                     }))
                     .child(
@@ -537,28 +560,37 @@ impl Shell {
             .child(progress)
             .child(text(format!("{} / 3", step as usize + 1), 12., c.muted))
             .child(spacer())
-            .child(self.button(
-                "skip-tour",
-                if self.ui.guide_completed {
-                    self.t("关闭", "Close")
-                } else {
-                    self.t("跳过", "Skip")
-                },
-                None,
-                Tone::Quiet,
-                cx,
-                |s, w, cx| s.close_guide(w, cx),
-            ));
+            .child(
+                self.button(
+                    "skip-tour",
+                    if self.ui.guide_completed {
+                        self.t("关闭", "Close")
+                    } else {
+                        self.t("跳过", "Skip")
+                    },
+                    None,
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| s.close_guide(w, cx),
+                )
+                .focusable()
+                .tab_stop(visible)
+                .aria_keyshortcuts("Esc"),
+            );
         let mut actions = line().h(px(38.)).flex_shrink_0();
         if !first {
-            actions = actions.child(self.button(
-                "guide-prev",
-                self.t("上一步", "Back"),
-                Some(I::ArrowLeft),
-                Tone::Quiet,
-                cx,
-                |s, w, cx| s.guide_key("left", w, cx),
-            ));
+            actions = actions.child(
+                self.button(
+                    "guide-prev",
+                    self.t("上一步", "Back"),
+                    Some(I::ArrowLeft),
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| s.guide_key("left", w, cx),
+                )
+                .focusable()
+                .tab_stop(visible),
+            );
         } else {
             actions = actions.child(text(
                 self.t("随时按 F1 重看", "Press F1 to replay"),
@@ -586,6 +618,9 @@ impl Shell {
                 cx,
                 |s, w, cx| s.guide_key("right", w, cx),
             )
+            .focusable()
+            .tab_stop(visible)
+            .focus_visible(|v| v.border_color(c.text))
             .h(px(37.))
             .px(px(20.)),
         );

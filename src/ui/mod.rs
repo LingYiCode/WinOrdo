@@ -722,7 +722,15 @@ impl Shell {
         if self.busy || self.quick.is_some() {
             return;
         }
-        if self.guide.is_some() {
+        if let Some(tour) = &self.guide {
+            // Root's focus trap owns Tab. A focused control turns an
+            // unmodified Enter or Space into one click on key release.
+            if !e.is_held
+                && self.dialog_focus.contains_focused(w, cx)
+                && tour.control_key(&key.key, !self.dialog_focus.is_focused(w))
+            {
+                return;
+            }
             if !e.is_held {
                 self.guide_key(&key.key, w, cx);
             }
