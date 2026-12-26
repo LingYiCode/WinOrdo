@@ -59,6 +59,11 @@ enum Tone {
     Disabled,
 }
 
+fn accessible_button(button: Stateful<Div>, tone: Tone) -> impl IntoElement {
+    use gpui_kit::base::A11yDisabledExt;
+    button.a11y_disabled(tone == Tone::Disabled)
+}
+
 fn kind_icon(kind: Kind) -> I {
     match kind {
         Kind::Service => I::Server,
@@ -292,9 +297,15 @@ impl Desktop {
                     }
                     s.scope(scope, cx);
                 })
-                .aria_toggled((self.scope == scope).into()),
+                .aria_toggled((self.scope == scope).into())
+                .map(|button| accessible_button(button, tone)),
             );
         }
+        let refresh_tone = if self.busy || self.loading {
+            Tone::Disabled
+        } else {
+            Tone::Normal
+        };
         line()
             .w_full()
             .gap_3()
@@ -315,11 +326,7 @@ impl Desktop {
                         self.t("刷新  F5", "Refresh  F5")
                     },
                     Some(I::RefreshCw),
-                    if self.busy || self.loading {
-                        Tone::Disabled
-                    } else {
-                        Tone::Normal
-                    },
+                    refresh_tone,
                     cx,
                     |s, _, cx| {
                         if s.loading || s.busy || s.confirmation.is_some() {
@@ -329,7 +336,8 @@ impl Desktop {
                         s.refresh(cx);
                     },
                 )
-                .aria_keyshortcuts("F5"),
+                .aria_keyshortcuts("F5")
+                .map(|button| accessible_button(button, refresh_tone)),
             )
     }
 
@@ -708,7 +716,7 @@ impl Desktop {
                     });
                 },
             );
-            toolbar = toolbar.child(button);
+            toolbar = toolbar.child(accessible_button(button, tone));
         }
         toolbar
     }
@@ -1221,6 +1229,27 @@ impl Render for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_buttons_report_unavailable_without_losing_scope_selection() {
+        use gpui::{Element, Role, accesskit::Node};
+        for (tone, disabled) in [
+            (Tone::Disabled, true),
+            (Tone::Quiet, false),
+            (Tone::Selected, false),
+        ] {
+            let selected = tone == Tone::Selected;
+            let scope = line()
+                .id("user")
+                .role(Role::Button)
+                .aria_toggled(selected.into());
+            let button = accessible_button(scope, tone).into_element();
+            let mut node = Node::new(button.a11y_role().unwrap());
+            button.write_a11y_info(&mut node);
+            assert_eq!(node.is_disabled(), disabled);
+            assert_eq!(node.toggled(), Some(selected.into()));
+        }
+    }
 
     #[test]
     fn unit_labels_keep_distinct_instance_suffixes_and_short_names() {
