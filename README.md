@@ -4,18 +4,21 @@
 
 # WinOrdo · 时序
 
-**Windows 服务与计划任务管理器**
+**Windows 与 Linux 原生服务管理器**
 
-拖入应用图标，看看它关联了哪些后台服务。
+管理 Windows 服务与计划任务，或查看 Linux 的 systemd 服务与定时器。
 
 简体中文 · [English](docs/readme-en.md)
 
 [![正式版 v0.2.5](https://img.shields.io/badge/release-v0.2.5-245AD5)](https://github.com/LingYiCode/WinOrdo/releases/tag/v0.2.5)
 [![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4)](#下载与更新)
-[![Windows CI](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml)
+[![Linux x64 · systemd](https://img.shields.io/badge/Linux-x64%20systemd-374151)](docs/linux.md)
+[![Desktop CI](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml)
 [![AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-7950BC)](LICENSE)
 
-**[下载安装版](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe)** · **[下载便携版](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip)** · [使用指南](docs/guide.md) · [更新日志](docs/releases/v0.2.5.md)
+**[Windows 安装版](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe)** · **[Windows 便携版](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip)** · [使用指南](docs/guide.md) · [更新日志](docs/releases/v0.2.5.md)
+
+**[Linux DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb)** · **[Linux 便携版](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz)** · [Linux 使用指南](docs/linux.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/services-dark.png">
@@ -26,7 +29,7 @@
 
 </div>
 
-## 从哪里开始排查
+## 在 Windows 上排查问题
 
 不记得服务名或任务名也能查。把桌面快捷方式拖进窗口，或按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 输入「卡顿」「黑窗」「关了又开」。选中结果，就能对照程序路径、进程和运行记录。
 
@@ -57,7 +60,7 @@
   </tr>
 </table>
 
-## 服务与计划任务
+## Windows 服务与计划任务
 
 - **管理服务**　按状态、来源和启动类型筛选，核对厂商、账户和启动命令。支持批量启停、重启和调整延迟启动。
 - **安排任务**　[从模板创建任务](assets/new-task.png)，编辑或导入导出 XML。在日、周、月视图中对照执行记录和未来计划。
@@ -67,24 +70,30 @@
 
 ## 下载与更新
 
-**v0.2.5 正式版** · Windows 10 / 11 x64 · 简体中文、English · 浅色、深色或跟随系统
+**v0.2.5 正式版** · Windows 10 / 11 x64 · Linux x64（systemd）· 简体中文、English · 浅色、深色或跟随系统
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [安装版 EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | 运行安装向导，之后从开始菜单打开。升级时先退出旧版，再运行新版安装程序。 |
-| [便携版 ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | 完整解压到可写目录，双击 `WinOrdo.exe`。更新时保留原目录里的 `winordo-data`。 |
+| [Windows 安装版 EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | 运行安装向导，之后从开始菜单打开。升级时先退出旧版，再运行新版安装程序。 |
+| [Windows 便携版 ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | 完整解压到可写目录，双击 `WinOrdo.exe`。更新时保留原目录里的 `winordo-data`。 |
+| [Linux 安装版 DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb) | 在兼容的 Debian 或 Ubuntu 上安装后，从应用菜单打开。 |
+| [Linux 便携版 tar.gz](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz) | 解压后运行 `./winordo`。无桌面环境可用 `./winordo --list` 只读查询。 |
 
-[校验文件 SHA256SUMS.txt](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [所有版本](https://github.com/LingYiCode/WinOrdo/releases) · [首次使用](docs/guide.md#安装与首次使用)
+[Linux 校验清单](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS-linux.txt) · [Linux 对应源码](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-source.tar.gz) · [Linux 使用与构建](docs/linux.md)
 
-当前源码还提供[关于与更新](docs/guide.md#关于与更新)。按 `Ctrl+9` 查看版本、手动检查更新或关闭自动检查。已发布的 v0.2.5 安装版和便携版尚未包含此功能。
+Linux 版在 Ubuntu 24.04 上构建。可切换系统和当前用户，查看失败单元、依赖和定时器的上次与下次触发时间，确认后按当前权限启停、重启、启用或禁用单元。原 v0.2.5 标签及 GitHub 自动生成的源码包对应 Windows 版。
 
-## 权限与隐私
+[Windows 校验清单](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [所有版本](https://github.com/LingYiCode/WinOrdo/releases) · [首次使用](docs/guide.md#安装与首次使用)
+
+Windows 版当前源码还提供[关于与更新](docs/guide.md#关于与更新)。按 `Ctrl+9` 查看版本、手动检查更新或关闭自动检查。已发布的 v0.2.5 安装版和便携版尚未包含此功能。
+
+## Windows 权限与隐私
 
 - **先用普通权限打开。** 拖入文件只查询关联信息，不会运行该文件。受保护的服务、任务或日志可能无法读取，界面会提示访问限制。
 - **核心功能离线运行。** 闪窗捕捉需手动开启，不读取窗口标题、屏幕内容或键盘输入。捕捉记录随窗口退出清除。
 - **修改前需要确认。** 快照能恢复服务启动类型或任务配置，无法撤销程序已经执行的操作。配置和历史以明文保存在程序旁的 `winordo-data`，分享前请移除账户、路径和敏感参数。
 
-## 常用快捷键
+## Windows 常用快捷键
 
 | 按键 | 功能 |
 | --- | --- |
@@ -97,6 +106,8 @@
 [全部快捷键](docs/guide.md#快捷键) · [调整动效和刷新间隔](docs/guide.md#设置与刷新) · [如何理解 CPU 读数](docs/guide.md#cpu-占用来自哪里) · [验证记录与已知限制](docs/verification.md)
 
 ## 从源码构建
+
+Linux 环境请参阅[依赖、构建与窗口测试](docs/linux.md#从源码构建)。
 
 在 Windows x64 上安装 Rust 1.100 或更高版本、Visual Studio Build Tools 的「使用 C++ 的桌面开发」和 Windows SDK。使用 MSVC 工具链，在仓库根目录打开 PowerShell 运行以下命令。
 
@@ -111,7 +122,7 @@ cargo build --release --locked
 
 ## 反馈与贡献
 
-欢迎通过 [GitHub Issues](https://github.com/LingYiCode/WinOrdo/issues) 描述你遇到的现象，附上 Windows 版本、WinOrdo 版本和复现步骤。提交截图前请遮住用户名、路径和命令参数。改进代码或文档可直接提交 Pull Request。
+欢迎通过 [GitHub Issues](https://github.com/LingYiCode/WinOrdo/issues) 描述你遇到的现象，附上操作系统版本、WinOrdo 版本和复现步骤。提交截图前请遮住用户名、路径和命令参数。改进代码或文档可直接提交 Pull Request。
 
 ## 技术与许可
 

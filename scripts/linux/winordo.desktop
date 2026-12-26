@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WinOrdo
+Name[zh_CN]=WinOrdo · 时序
+Comment=Manage systemd services and timers
+Comment[zh_CN]=管理 systemd 服务和定时器
+Exec=winordo
+Icon=winordo
+Terminal=false
+Categories=System;
+Keywords=systemd;service;timer;

@@ -4,18 +4,21 @@
 
 # WinOrdo
 
-**A native Windows service and scheduled task manager**
+**Native service management for Windows and Linux**
 
-Drop an app icon to find its services. Trace CPU spikes and flashing windows. See what depends on a service before you stop it.
+Inspect Windows services and scheduled tasks, or manage systemd services and timers on Linux.
 
 [简体中文](../README.md) · English
 
 [![Release v0.2.5](https://img.shields.io/badge/release-v0.2.5-245AD5)](https://github.com/LingYiCode/WinOrdo/releases/tag/v0.2.5)
 [![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4)](#download-and-update)
-[![Windows CI](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml)
+[![Linux x64 · systemd](https://img.shields.io/badge/Linux-x64%20systemd-374151)](linux.md)
+[![Desktop CI](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml)
 [![AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-7950BC)](../LICENSE)
 
-**[Installer](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe)** · **[Portable ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip)** · [Quick start](quickstart.txt) · [Releases](https://github.com/LingYiCode/WinOrdo/releases)
+**[Windows installer](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe)** · **[Windows portable ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip)** · [Quick start](quickstart.txt) · [Releases](https://github.com/LingYiCode/WinOrdo/releases)
+
+**[Linux DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb)** · **[Linux tar.gz](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz)** · [Linux guide (Chinese)](linux.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/services-en-dark.png">
@@ -26,7 +29,7 @@ Drop an app icon to find its services. Trace CPU spikes and flashing windows. Se
 
 </div>
 
-## Start with what you noticed
+## Troubleshooting on Windows
 
 You can find a service even if you only know the app icon. Drop a desktop shortcut or an executable onto WinOrdo. If you only know the symptom, press <kbd>Ctrl</kbd> + <kbd>K</kbd> and type `high CPU`, `pop-up` or `keeps restarting`.
 
@@ -37,7 +40,7 @@ You can find a service even if you only know the app icon. Drop a desktop shortc
 | [A console window flashed and disappeared.](../assets/trace.png) | Check recent activity. If it happens again, start a five-minute trace to compare times, process IDs and paths. If only the times match, the cause stays unknown. |
 | [Is anything relying on this service?](../assets/dependencies.png) | Explore dependencies in both directions. Expand individual branches or find a path to another service, including nodes in collapsed branches. |
 
-## Manage services and tasks
+## Windows services and tasks
 
 - **Services** — Filter by status, origin or startup type. Inspect the account and launch command before starting, stopping, restarting or changing startup settings in bulk.
 - **Scheduled tasks** — [Create a task from a template](../assets/new-task.png), edit XML, import or export definitions, and compare past and planned runs in day, week and month views.
@@ -46,24 +49,30 @@ You can find a service even if you only know the app icon. Drop a desktop shortc
 
 ## Download and update
 
-**v0.2.5** runs on Windows 10 and 11 x64. Choose English or Simplified Chinese on first launch. Light, dark and system themes are available.
+**v0.2.5** supports Windows 10 and 11 x64 and x86-64 Linux with systemd. Choose English or Simplified Chinese on first launch. Light, dark and system themes are available.
 
 | Package | How to use it |
 | --- | --- |
-| [Installer EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | Follow the wizard, then open WinOrdo from the Start menu. Close the previous version before upgrading. |
-| [Portable ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | Extract everything to a writable local folder and run `WinOrdo.exe`. Keep `winordo-data` when updating. |
+| [Windows installer EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | Follow the wizard, then open WinOrdo from the Start menu. Close the previous version before upgrading. |
+| [Windows portable ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | Extract everything to a writable local folder and run `WinOrdo.exe`. Keep `winordo-data` when updating. |
+| [Linux DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb) | Install on compatible Ubuntu or Debian systems, then launch WinOrdo from the application menu. |
+| [Linux tar.gz](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz) | Extract the archive and run `./winordo`. For a read-only terminal listing, run `./winordo --list`. |
 
-[SHA-256 checksums](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [Quick start in Chinese and English](quickstart.txt) · [Test results and limitations (Chinese)](verification.md)
+[Linux SHA-256](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS-linux.txt) · [Linux source for this build](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-source.tar.gz) · [Linux guide (Chinese)](linux.md)
 
-**Source builds** include **Settings → About** (`Ctrl+9`). Automatic checks start one minute after the welcome tour and run daily. You can turn them off during the tour or in About. WinOrdo checks the latest stable release on GitHub without uploading your inventory or installing updates. The published v0.2.5 packages do not include this feature.
+Linux packages are built on Ubuntu 24.04. The desktop uses X11 or Wayland and Vulkan. Select the system or user manager, filter units, inspect dependencies and timer schedules, then confirm any changes. WinOrdo runs with your existing permissions. Settings are stored under `$XDG_CONFIG_HOME/winordo` or `~/.config/winordo`. The original v0.2.5 tag and GitHub’s automatic source downloads refer to the Windows build.
 
-## Privacy and permissions
+[Windows SHA-256](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [Quick start in Chinese and English](quickstart.txt) · [Test results and limitations (Chinese)](verification.md)
+
+**Windows source builds** include **Settings → About** (`Ctrl+9`). Automatic checks start one minute after the welcome tour and run daily. You can turn them off during the tour or in About. WinOrdo checks the latest stable release on GitHub without uploading your inventory or installing updates. The published v0.2.5 Windows packages do not include this feature.
+
+## Windows privacy and permissions
 
 Start as a standard user. Windows may restrict access to protected services, tasks and logs. Dropping a file reads its metadata without launching it. Core features work offline.
 
 Window tracing is opt-in. It keeps short-lived window events in memory without recording titles, screen contents or keystrokes. Settings, snapshots and history are stored in plaintext under `winordo-data` next to the executable. Remove sensitive paths, account names and arguments before sharing files.
 
-## Keyboard shortcuts
+## Windows keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
@@ -75,7 +84,9 @@ Window tracing is opt-in. It keeps short-lived window events in memory without r
 
 ## Build from source
 
-Install Rust 1.100 or later with the Windows x64 MSVC toolchain, the Desktop development with C++ workload in Visual Studio Build Tools, and the Windows SDK. In PowerShell, run these commands from the repository root.
+For Linux, see [dependencies, build instructions and desktop tests](linux.md#从源码构建).
+
+For Windows, install Rust 1.100 or later with the Windows x64 MSVC toolchain, the Desktop development with C++ workload in Visual Studio Build Tools, and the Windows SDK. In PowerShell, run these commands from the repository root.
 
 ```powershell
 cargo build --locked

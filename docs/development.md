@@ -4,7 +4,7 @@
 
 ## 从源码构建
 
-使用 Windows x64、Rust 1.100 或更高版本的稳定工具链、Cargo、rustfmt 和 Clippy。常规 MSVC 环境需 Visual Studio Build Tools 的“使用 C++ 的桌面开发”和 Windows SDK，包含资源编译器和 `fxc.exe`。也可用 x86_64-pc-windows-gnu 工具链，配套 x64 MinGW-w64 的 GCC 和 windres。SQLite 由 rusqlite 编译并链接。
+Linux 构建环境、命令行和窗口测试见 [Linux 指南](linux.md#从源码构建)。以下 Windows 构建步骤使用 Windows x64、Rust 1.100 或更高版本的稳定工具链、Cargo、rustfmt 和 Clippy。常规 MSVC 环境需 Visual Studio Build Tools 的“使用 C++ 的桌面开发”和 Windows SDK，包含资源编译器和 `fxc.exe`。也可用 x86_64-pc-windows-gnu 工具链，配套 x64 MinGW-w64 的 GCC 和 windres。SQLite 由 rusqlite 编译并链接。
 
 在项目根目录打开 PowerShell。先确认环境并按锁文件获取当前平台依赖。第一次获取依赖需要访问 Cargo 仓库。
 
@@ -67,13 +67,18 @@ npm.cmd --prefix frontend run watch
 
 ## 自动构建与发布
 
-[Windows CI and Release](../.github/workflows/windows.yml) 在提交到 `main` 和向 `main` 提交 PR 时检查前端样式、版本信息、格式、Clippy 和 Windows 测试。打包使用 Rust 1.100.1 和 Windows x64 MSVC，常规测试任务只读仓库。打包任务在临时 Windows 环境中安装、再次运行同一版本的安装程序，再卸载。它会比对安装目录与便携包里的文件哈希，并检查重装和卸载是否保留模拟用户数据。
+[Desktop CI and Release](../.github/workflows/windows.yml) 在提交到 `main` 和向 `main` 提交 PR 时检查样式、版本信息、格式、Clippy 和两个平台的 Rust 测试。Windows 使用 x64 MSVC 工具链，Linux 使用 Ubuntu 24.04 x86-64 和 GNU 工具链，两端均固定 Rust 1.100.1。
 
-1. 发布前同步更新 `Cargo.toml`、`Cargo.lock`、`assets/winordo.rc`、`docs/quickstart.txt`、中英文 README 中的下载链接和版本号。在 `docs/releases/vX.Y.Z.md` 记录本次变化。更新依赖时检查 [补充许可](../assets/LICENSE-SUPPLEMENT)。
-2. 在 [Actions](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml) 选择 **Run workflow**。版本标签留空时仅生成测试用安装版与便携版，在当次运行的 Artifacts 区域保留 14 天。
-3. 正式发布时，选择 `main` 并填写与项目版本一致的新标签，例如 `v0.2.5`。也可以直接推送对应的 `vX.Y.Z` 标签。两种方式选一种即可。检查和打包通过后，独立任务会发布安装版、便携版和校验文件。手动发布不会移动已有标签或覆盖已有 Release。
+1. 发布前同步更新 `Cargo.toml`、`Cargo.lock`、`assets/winordo.rc`、`docs/quickstart.txt`、[Linux 指南](linux.md)、中英文 README 的版本号和下载链接。在 `docs/releases/vX.Y.Z.md` 记录本次变化。更新依赖时检查[补充许可](../assets/LICENSE-SUPPLEMENT)。
+2. 在 [Actions](https://github.com/LingYiCode/WinOrdo/actions/workflows/windows.yml) 选择 **Run workflow** 和 `main`，将版本标签留空。测试包在运行页面的 Artifacts 区域保留 14 天。此模式不会创建标签或修改 Release。
+3. 下载两份测试产物，分别核对校验清单。Windows 产物含安装程序、便携 ZIP 和 `SHA256SUMS.txt`。Linux 产物含 DEB、便携 tar.gz、对应源码和 `SHA256SUMS-linux.txt`。
+4. 正式发布新版本时，在 `main` 手动运行并填写与项目版本一致的新标签，或推送相应的 `vX.Y.Z` 标签。两端打包和测试通过后，发布任务会核对文件名、校验值和 Linux 源码提交号，再创建包含七个文件的 Release。手动发布遇到现有标签会停止。
 
-也可以在本地完成上面的 Release 构建后运行以下命令。以下命令只打包便携版。自定义 Cargo 输出路径时，第二条命令的 `-Executable` 应指向实际的程序文件。
+Windows 打包任务在临时环境中安装、重装和卸载，逐个比对安装目录与便携包中的文件，并检查模拟用户数据能否保留。Linux 在 Xvfb 中测试搜索和确认操作，模拟命令只写入临时日志。打包检查会比对两份程序、版本、许可、源码和校验值，再让 APT 模拟解析安装依赖。
+
+v0.2.5 保留原有 Windows 资产和 Git 标签。Linux 补充包使用独立的源码压缩包和校验清单，具体提交号见其 `README.txt`。从标签页面获取 Linux 源码时请选文件名包含 `linux-source` 的附件。
+
+也可以在本地完成上面的 Windows Release 构建后运行以下命令。以下命令只打包便携版。自定义 Cargo 输出路径时，第二条命令的 `-Executable` 应指向实际的程序文件。
 
 ```powershell
 .\scripts\package.ps1
@@ -130,6 +135,7 @@ cargo build --release --locked --features frame-metrics --target-dir target\metr
 
 ## 工程与许可
 
+- [Linux 界面和命令行](../src/linux_app) 共用 [systemd 适配器](../src/linux)。[窗口测试](../tests/linux-window.sh) 在独立显示环境中使用[模拟命令](../tests/fixtures/systemctl)。
 - [src/native](../src/native) 封装 SCM、任务计划程序 COM、事件日志、文件信息、服务宿主采样和短时窗口观察。Tokio 工作线程执行系统访问，窗口观察使用独立消息循环。
 - [src/ui](../src/ui) 提供 GPUI 页面与虚拟列表。[interaction.rs](../src/interaction.rs) 处理引导、浏览记录和快速跳转。[dependency.rs](../src/dependency.rs) 负责分层布局和路径查找。
 - [usage.rs](../src/usage.rs) 维护进程采样历史。[investigation.rs](../src/investigation.rs) 关联窗口、日志和任务实例。[analysis.rs](../src/analysis.rs) 实现日历、依赖与排查规则。
