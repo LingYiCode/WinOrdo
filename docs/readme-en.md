@@ -25,6 +25,8 @@ Inspect Windows services and scheduled tasks, or manage systemd services and tim
   <img src="../assets/services-en.png" width="100%" alt="Search results for network, with the selected service’s startup type, account and command on the right">
 </picture>
 
+<sub>This screenshot shows the Windows services view from <code>main</code>. The downloads above are for v0.2.5.</sub>
+
 [Drag and drop](../assets/app-drop.mp4) · [Investigating background activity](../assets/investigation.mp4) · [Appearance and motion](../assets/appearance-preview.mp4)
 
 </div>

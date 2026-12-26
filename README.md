@@ -25,6 +25,8 @@
   <img src="assets/services.png" width="100%" alt="在 WinOrdo 中搜索 network，左侧列出匹配服务，右侧显示启动类型、账户和启动命令">
 </picture>
 
+<sub>上图展示 <code>main</code> 分支的 Windows 服务界面，上方下载链接仍指向 v0.2.5 正式版。</sub>
+
 [6 秒看懂拖放查服务](assets/app-drop.mp4) · [后台排查演示](assets/investigation.mp4) · [外观与动效](assets/appearance-preview.mp4)
 
 </div>
