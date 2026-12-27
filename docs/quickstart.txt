@@ -1,11 +1,33 @@
-WinOrdo · 时序   0.2.5 正式版
+WinOrdo · 时序   0.2.5   main 测试构建 / main test build
 Windows 10 / 11 x64
+
+  下文的安装目录重选和启动授权功能适用于 main 测试包。
+  原 v0.2.5 正式包沿用旧版安装向导和首次引导。
 
 开始使用
 
-  安装版运行安装向导，从开始菜单打开 WinOrdo。
-  便携版完整解压到可写的本地目录，双击 WinOrdo.exe。
-  建议先使用普通权限。升级前关闭旧版并保留 winordo-data。
+  用当前账户双击安装包，安装后从开始菜单打开 WinOrdo。
+  原位置升级时保留上次目录。如果无法写入，点“使用当前用户默认目录”
+  回到 %LOCALAPPDATA%\Programs\WinOrdo，或浏览到其他可写目录。
+  便携版请完整解压到可写的本地目录，双击 WinOrdo.exe。
+  升级前关闭旧版并备份 winordo-data。换目录时请自行迁移这份数据。
+  如果组织策略限制安装或运行，请联系管理员。
+
+启动权限
+
+  默认以普通权限运行。需要管理员权限时，可在首次引导末页打开
+  “以管理员身份启动？”，点“授权并继续”。Windows 授权后会重启
+  WinOrdo。首次在引导中取消授权会撤回刚开启的选项。
+
+  开启后，每次正常启动都需在 Windows 用户账户控制（UAC）中确认
+  或输入管理员凭据。以后取消只影响本次，程序仍以普通权限打开。
+  拖文件到 WinOrdo.exe 或带参数启动时，程序不会主动请求授权。
+
+  要关闭，按 Ctrl+K 搜“管理员”，回车定位“设置 → 权限与数据”，
+  关闭“启动时请求管理员权限”。设置从下次启动生效。如果曾用另一
+  管理员账户授权，下次启动时取消 UAC，回到原账户再更改。
+
+首次使用
 
   查应用服务时，把桌面应用图标拖进窗口，松开即可。
   也可以直接把快捷方式或程序文件拖到 WinOrdo.exe 上。
@@ -114,8 +136,9 @@ Windows 10 / 11 x64
 
 本地数据
 
-  偏好和历史保存在程序旁的 winordo-data 目录。升级时请保留
-  该目录。配置和备份可能含明文路径、账户与参数，请妥善保管。
+  界面偏好和历史保存在程序旁的 winordo-data 目录。启动授权单独
+  记在 %LOCALAPPDATA%\WinOrdo\elevation.toml，只保存当前账户
+  选择请求授权的程序路径。配置和备份可能含明文路径、账户与参数，请妥善保管。
   不要在分享程序时附带自己的数据。核心功能可以离线使用。
 
   Ctrl+9 打开“关于”，可手动检查更新或关闭自动检查。
@@ -126,8 +149,38 @@ Windows 10 / 11 x64
   Windows 11 与真实系统写入、恢复仍需在隔离环境验证。
   建议先在测试环境中使用修改功能。
 
-Run the installer or extract the entire portable archive to a writable
-folder and start WinOrdo.exe. Keep winordo-data when updating.
+Installation and startup access
+
+These folder and startup options are in the main test build. The original
+v0.2.5 release uses the earlier setup wizard and welcome tour.
+
+Run Setup normally under your own account. Keep the previous folder for
+an in-place upgrade. If it is unwritable, click “Use my default folder”
+for %LOCALAPPDATA%\Programs\WinOrdo or browse to a writable folder.
+For portable use, extract the entire ZIP to a writable local folder and
+open WinOrdo.exe. Close WinOrdo and back up winordo-data before upgrading.
+Move this folder yourself if you switch locations. Contact your administrator
+if organization policy blocks installation or launch.
+
+Standard access is the default. On the last tour page, turn on “Start as
+administrator?” and choose “Authorize and continue” to restart WinOrdo
+with administrator access. Cancelling this first prompt undoes the opt-in.
+
+Each later normal launch requires Windows UAC consent or administrator
+credentials. Cancel to use standard access for that session. Launching
+with arguments or dropping a file onto WinOrdo.exe skips this request.
+To turn it off, press Ctrl+K, search for “Administrator” and press Enter.
+In Settings > Access & data, turn off “Request administrator access at
+startup”. This takes effect on the next launch. If you authorized with a
+different account, cancel UAC next time to change the original account's
+preference.
+
+Interface preferences and history stay in winordo-data beside WinOrdo.exe.
+%LOCALAPPDATA%\WinOrdo\elevation.toml stores only the program paths for
+which this Windows account opted in.
+
+Getting started
+
 Choose English on first launch or in Settings. F1 replays the tour.
 Ctrl+9 opens About. Daily GitHub release checks start a minute after
 the tour. Turn them off during the tour or in About. Downloads and
