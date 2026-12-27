@@ -26,8 +26,8 @@ fn service_view_labels(en: bool) -> [&'static str; 2] {
 fn event_identity<'a>(event: &'a Event, query: &str, en: bool) -> (Page, &'a str, &'a str) {
     let label = event.label.as_str();
     if label.is_empty() {
-        let unknown = if en { "Unknown target" } else { "未知目标" };
-        return (Page::Timeline, unknown, "");
+        let (zh, english) = analysis::UNKNOWN_EVENT_TARGET;
+        return (Page::Timeline, if en { english } else { zh }, "");
     }
     if !event.task_log {
         let name = match &event.target {
@@ -48,10 +48,11 @@ fn event_identity<'a>(event: &'a Event, query: &str, en: bool) -> (Page, &'a str
     {
         return (Page::Tasks, label, "");
     }
-    let folder = match &label[..split] {
-        "\\" if en => r"\ (Root folder)",
-        "\\" => r"\（根目录）",
-        folder => folder,
+    let folder = if split == 1 {
+        let (zh, english) = analysis::ROOT_TASK_FOLDER;
+        if en { english } else { zh }
+    } else {
+        &label[..split]
     };
     (Page::Tasks, name, folder)
 }
@@ -1484,15 +1485,7 @@ impl Shell {
                 let e = &self.data.events[j];
                 let (label, color) = self.event_label(e);
                 let (page, title, context) = event_identity(e, &self.query, self.en());
-                let mut caption = if e.event_id == 0 {
-                    self.t("任务属性", "Last-run property").into()
-                } else {
-                    format!(
-                        "{} · ID {}",
-                        if e.task_log { "Task Scheduler" } else { "SCM" },
-                        e.event_id
-                    )
-                };
+                let mut caption = analysis::event_source(e, self.en());
                 let stamp = timestamp(Some(e.at), "%m-%d  %H:%M:%S");
                 let source = caption.len();
                 if !context.is_empty() {

@@ -435,15 +435,47 @@ pub fn event_titles(event: &Event) -> (&'static str, &'static str) {
     }
 }
 
+pub const UNKNOWN_EVENT_TARGET: (&str, &str) = ("未知目标", "Unknown target");
+pub const ROOT_TASK_FOLDER: (&str, &str) = (r"\（根目录）", r"\ (Root folder)");
+const LAST_RUN_PROPERTY: (&str, &str) = ("任务属性", "Last-run property");
+
+/// Zero identifies a task property, not a Task Scheduler log entry.
+pub fn event_source(event: &Event, en: bool) -> String {
+    if event.event_id == 0 {
+        let (zh, english) = LAST_RUN_PROPERTY;
+        return if en { english } else { zh }.to_owned();
+    }
+    let channel = if event.task_log {
+        "Task Scheduler"
+    } else {
+        "SCM"
+    };
+    format!("{channel} · ID {}", event.event_id)
+}
+
 /// Build once on the inventory worker. Avoid reformatting timestamps, folding
 /// text, and allocating event descriptions on every input change.
 pub fn search_event(e: &Event) -> String {
     let (zh, en) = event_titles(e);
+    let (hint_zh, hint_en) = if e.label.is_empty() {
+        UNKNOWN_EVENT_TARGET
+    } else if e.task_log
+        && matches!(e.label.rsplit_once('\\'), Some(("", name)) if !name.is_empty())
+    {
+        ROOT_TASK_FOLDER
+    } else {
+        ("", "")
+    };
+    let property = if e.event_id == 0 {
+        LAST_RUN_PROPERTY.0
+    } else {
+        ""
+    };
     format!(
-        "{} {} {} {zh} {en} {} {} {}",
+        "{} {} {} {property} {zh} {en} {hint_zh} {hint_en} {} {} {}",
         e.label,
         e.detail,
-        e.event_id,
+        event_source(e, true),
         timestamp(Some(e.at), "%Y-%m-%d %H:%M:%S"),
         e.instance.as_deref().unwrap_or_default(),
         e.target.as_ref().map(Target::name).unwrap_or_default()

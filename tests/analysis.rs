@@ -331,6 +331,47 @@ fn timeline_index_matches_bilingual_titles_and_instance_identifiers() {
 }
 
 #[test]
+fn timeline_search_distinguishes_log_channels_and_unknown_targets() {
+    let mut e = event(r"\Jobs\Sync", 1_768_222_553);
+    let task = search_event(&e);
+    assert!(matches_query(&task, "sync task scheduler id 100"));
+    assert!(!matches_query(&task, "scm"));
+    assert!(!matches_query(&task, "root folder"));
+    assert!(!matches_query(&task, "根目录"));
+
+    e.task_log = false;
+    e.event_id = 7040;
+    e.kind = EventKind::Changed;
+    e.label = "Print service".into();
+    e.target = Some(Target::Service("Spooler".into()));
+    let service = search_event(&e);
+    assert!(matches_query(&service, "scm id 7040 spooler 配置变更"));
+    assert!(!matches_query(&service, "task scheduler"));
+    assert!(!matches_query(&service, "unknown target"));
+
+    e.label.clear();
+    e.target = None;
+    let unknown = search_event(&e);
+    assert!(matches_query(&unknown, "unknown target scm"));
+    assert!(matches_query(&unknown, "未知目标 7040"));
+}
+
+#[test]
+fn timeline_indexes_root_folder_and_last_run_without_inventing_a_log_id() {
+    let mut e = event(r"\Sync", 1_768_222_553);
+    assert!(matches_query(&search_event(&e), "root folder scheduler"));
+    e.event_id = 0;
+    e.kind = EventKind::Failed;
+    let property = search_event(&e);
+    assert!(matches_query(&property, "last run property root folder"));
+    assert!(matches_query(&property, "last-run property sync"));
+    assert!(matches_query(&property, "上次失败 任务属性 根目录"));
+    for absent in ["id", "scm", "task scheduler", "未知目标"] {
+        assert!(!matches_query(&property, absent), "{absent}");
+    }
+}
+
+#[test]
 fn service_search_includes_an_available_process_id_only() {
     let mut svc = service("spooler", &[]);
     assert!(!matches_query(&search_service(&svc), "pid"));
