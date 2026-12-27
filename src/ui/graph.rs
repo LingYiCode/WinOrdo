@@ -20,8 +20,6 @@ use scene::{Card, Scene, junction};
 use winordo::dependency::{COLUMN as DX, HEIGHT as H, ROW as DY, WIDTH as W};
 type Pos = Point<Pixels>;
 
-const HEADER_HEIGHT: f32 = 47.;
-const SELECTION_HEIGHT: f32 = 53.;
 const SIDEBAR_GAP_REM: f32 = 0.75;
 const LEGEND_GAP_REM: f32 = 0.5;
 const MIN_ZOOM: f32 = 0.50;
@@ -43,22 +41,42 @@ fn adjacent_page(page: usize, pages: usize, forward: bool) -> Option<usize> {
     }
 }
 
-/// Before the first prepaint, fit the graph to the current theme and window.
-fn initial_canvas_size(window: &Window, compact: bool, short: bool) -> gpui::Size<Pixels> {
-    let outer = window.viewport_size();
-    let rem = window.rem_size();
+struct GraphFrame {
+    inline: bool,
+    header: f32,
+    selection: f32,
+    canvas: gpui::Size<Pixels>,
+}
+
+/// Use the same rows for the first fit and the rendered panel. Switch to a
+/// single-line footer when the usual three rows would hit the zoom floor.
+fn graph_frame(outer: gpui::Size<Pixels>, rem: Pixels, compact: bool, short: bool) -> GraphFrame {
     let spacing = design::page_spacing(compact, short);
     let bars = design::TITLE_BAR_HEIGHT + design::NAV_HEIGHT + design::FOOTER_HEIGHT;
     let heading = (design::HEADING + design::LEADING).max(design::CONTROL_HEIGHT);
     let page = spacing.top + heading + spacing.gap + design::PAGE_PADDING_BOTTOM;
-    let legend = design::CAPTION + design::LEADING;
+    let legend = px(design::CAPTION + design::LEADING) + rem * LEGEND_GAP_REM;
     // Two panel borders on each axis and two horizontal dividers.
     let horizontal = 2. * spacing.side + sidebar_width(compact) + 2.;
-    let vertical = bars + page + HEADER_HEIGHT + SELECTION_HEIGHT + legend + 4.;
-    size(
-        outer.width - px(horizontal) - rem * SIDEBAR_GAP_REM,
-        outer.height - px(vertical) - rem * LEGEND_GAP_REM,
-    )
+    let available = outer.height - px(bars + page + 4.);
+    let (header, selection) = (47., 53.);
+    let regular = available - px(header + selection) - legend;
+    // Layout::fit reserves 13 px above and below the tree.
+    let inline = regular < px((H + 2. * DY) * MIN_ZOOM + 26.);
+    let (header, selection, legend) = if inline {
+        (32., 26., px(0.))
+    } else {
+        (header, selection, legend)
+    };
+    GraphFrame {
+        inline,
+        header,
+        selection,
+        canvas: size(
+            outer.width - px(horizontal) - rem * SIDEBAR_GAP_REM,
+            available - px(header + selection) - legend,
+        ),
+    }
 }
 
 #[derive(Default, Clone)]
@@ -184,7 +202,7 @@ impl Diagram {
         g: &Graph,
         root: &str,
         window: &mut Window,
-        compact: bool,
+        initial_canvas: gpui::Size<Pixels>,
         short: bool,
         reduce_motion: bool,
     ) -> Layout {
@@ -217,7 +235,7 @@ impl Diagram {
         }
         let mut bounds = self.viewport.get().size;
         if bounds.width <= px(0.) || bounds.height <= px(0.) {
-            bounds = initial_canvas_size(window, compact, short);
+            bounds = initial_canvas;
         }
         #[cfg(feature = "frame-metrics")]
         let anchored = self.anchor.is_some();
@@ -261,6 +279,14 @@ impl Diagram {
             // Respect explicit panning, zooming and node drags.
             let constrained = if self.manual.is_none() && self.offsets.is_empty() {
                 let (x, y) = layout.constrain_pan(canvas, z, (pan.x.into(), pan.y.into()));
+                // Even when the standard pan inset doesn't fit, keep whole
+                // cards visible after re-opening a branch at minimum zoom.
+                let margin = (canvas.1 - (H + DY * (layout.rows - 1) as f32) * z) / 2.;
+                let y = if margin >= 0. {
+                    y.clamp(-margin, margin)
+                } else {
+                    y
+                };
                 point(px(x), px(y))
             } else {
                 pan
@@ -455,9 +481,9 @@ impl Shell {
             .into_any_element(),
         ]
     }
-    fn graph_list(&self, cx: &Cx) -> Div {
+    fn graph_list(&self, frame: &GraphFrame, cx: &Cx) -> Div {
         if let Some(browser) = &self.graph.browser {
-            return self.related_list(browser, cx);
+            return self.related_list(browser, frame, cx);
         }
         let c = self.c;
         self.panel()
@@ -467,7 +493,7 @@ impl Shell {
             .child(
                 line()
                     .px_3()
-                    .h(px(HEADER_HEIGHT))
+                    .h(px(frame.header))
                     .flex_shrink_0()
                     .gap_2()
                     .child(icon(I::Server, 15., c.accent))
@@ -541,7 +567,13 @@ impl Shell {
             )
     }
 
-    fn graph_canvas(&self, layout: &Layout, window: &mut Window, cx: &mut Cx) -> Div {
+    fn graph_canvas(
+        &self,
+        layout: &Layout,
+        frame: &GraphFrame,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         let c = self.c;
         let g = &self.graph;
         let z = g.zoom;
@@ -739,21 +771,27 @@ impl Shell {
                 ));
             }
         }
-        if layout.nodes.len() == 1 && !g.browsing() && layout.nodes[0].count == 0 {
-            let info = if self.graph.reverse {
-                self.t("未发现依赖此项的服务", "No known dependents")
-            } else {
-                self.t("未发现直接依赖", "No known prerequisites")
-            };
+        if !frame.inline && layout.nodes.len() == 1 && !g.browsing() && layout.nodes[0].count == 0 {
             view = view.child(
                 div().absolute().left_0().bottom_3().w_full().child(
-                    line()
-                        .justify_center()
-                        .child(text(info, 13., c.muted).bg(c.surface).px_2().rounded_md()),
+                    line().justify_center().child(
+                        text(self.no_relationships(), 13., c.muted)
+                            .bg(c.surface)
+                            .px_2()
+                            .rounded_md(),
+                    ),
                 ),
             );
         }
         view
+    }
+
+    fn no_relationships(&self) -> &'static str {
+        if self.graph.reverse {
+            self.t("未发现依赖此项的服务", "No known dependents")
+        } else {
+            self.t("未发现直接依赖", "No known prerequisites")
+        }
     }
 
     fn node_card(
@@ -1019,7 +1057,7 @@ impl Shell {
             .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
     }
 
-    fn graph_heading(&self, map: &Layout, cx: &Cx) -> Div {
+    fn graph_heading(&self, map: &Layout, frame: &GraphFrame, cx: &Cx) -> Div {
         let c = self.c;
         let reverse = self.graph.reverse;
         let root = &map.nodes[0];
@@ -1044,14 +1082,14 @@ impl Shell {
         let mut row = line()
             .gap(px(if self.compact { 7. } else { 12. }))
             .px(px(if self.compact { 11. } else { 16. }))
-            .h(px(HEADER_HEIGHT))
+            .h(px(frame.header))
             .flex_shrink_0()
             .child(icon(
                 I::Waypoints,
                 17.,
                 if reverse { c.violet } else { c.accent },
             ))
-            .child(if self.compact {
+            .child(if self.compact && !frame.inline {
                 stack().flex_1().child(title).child(summary)
             } else {
                 line()
@@ -1086,17 +1124,18 @@ impl Shell {
                     |s, w, cx| s.toggle_paths(w, cx),
                 )
                 .h(px(29.))
+                .when(frame.inline, |el| el.px_1())
                 .focusable()
                 .tab_stop(true),
             );
         }
         if root.open && root.pages > 1 {
-            row = row.child(self.branch_pager(root, cx));
+            row = row.child(self.branch_pager(root, frame.header, cx));
         }
         row
     }
 
-    fn branch_pager(&self, node: &Node, cx: &Cx) -> Div {
+    fn branch_pager(&self, node: &Node, row_height: f32, cx: &Cx) -> Div {
         let page = node.page;
         let pages = node.pages;
         let arrow = |forward| {
@@ -1128,6 +1167,7 @@ impl Shell {
                 },
             )
             .aria_label(title)
+            .h(px(design::CONTROL_HEIGHT.min(row_height - 2.)))
             .when(enabled, |el| el.focusable().tab_stop(true))
             .when(!enabled, |el| el.opacity(0.38).cursor_default())
             .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
@@ -1143,7 +1183,34 @@ impl Shell {
             .child(arrow(true))
     }
 
-    fn graph_selection(&self, layout: &Layout, cx: &Cx) -> Div {
+    fn graph_source(&self) -> &'static str {
+        if self.index.graph.incomplete {
+            self.t(
+                "部分依赖组或权限受限，显示的是已知关系。",
+                "Some service groups or permissions limit available relationships.",
+            )
+        } else {
+            self.t(
+                "关系来自本机服务控制管理器。",
+                "Dependencies from the local Service Control Manager.",
+            )
+        }
+    }
+
+    fn graph_legend(&self) -> Div {
+        let mut legend = line().gap_3().flex_shrink_0();
+        for state in [State::Running, State::Stopped, State::Unknown] {
+            let (label, fg) = self.state(state);
+            legend = legend.child(line().gap_1().child(dot(fg)).child(text(
+                label,
+                design::CAPTION,
+                self.c.muted,
+            )));
+        }
+        legend
+    }
+
+    fn graph_selection(&self, layout: &Layout, frame: &GraphFrame, cx: &Cx) -> Div {
         let c = self.c;
         let g = &self.graph;
         let index = g
@@ -1160,9 +1227,11 @@ impl Shell {
             .join(if g.reverse { "  ←  " } else { "  →  " });
         let service = self.data.services.iter().find(|s| s.name == name);
         let selected = &layout.nodes[index];
-        let title = if index == 0 {
-            self.t("箭头指向所需服务", "Arrows point to prerequisites")
-                .to_owned()
+        let direction = self.t("箭头指向所需服务", "Arrows point to prerequisites");
+        let title = if frame.inline && index == 0 && !g.browsing() && selected.count == 0 {
+            self.no_relationships().to_owned()
+        } else if index == 0 {
+            direction.to_owned()
         } else {
             path
         };
@@ -1186,108 +1255,146 @@ impl Shell {
         } else {
             self.t("驱动或不可管理的依赖项", "Driver or read-only dependency")
         };
-        let full_path = title.clone();
-        let mut bottom = line()
-            .h(px(SELECTION_HEIGHT))
-            .flex_shrink_0()
-            .px_4()
-            .gap_2()
-            .child(icon(I::MousePointerClick, 16., c.muted))
-            .child(
-                stack()
-                    .id("graph-selection-path")
-                    .flex_1()
-                    .tooltip(move |w, cx| Tooltip::new(full_path.clone()).build(w, cx))
-                    .child(strong(title, 13., c.text).truncate())
-                    .child(text(hint.to_owned(), 12., c.muted).truncate()),
-            );
+        let control_height = px(design::CONTROL_HEIGHT.min(frame.selection - 2.));
+        let mut bottom = line().h(px(frame.selection)).flex_shrink_0().gap_2();
+        if frame.inline {
+            let limited = self.index.graph.incomplete;
+            let source = self.graph_source();
+            let guide = self.t("依赖关系说明", "Graph guide");
+            let message = if title == direction {
+                format!("{title}\n{hint}\n\n{source}")
+            } else {
+                format!("{title}\n{hint}\n\n{direction}\n\n{source}")
+            };
+            let tooltip = format!("{title}\n{hint}");
+            bottom = bottom
+                .px_2()
+                .child(
+                    text(title, design::CAPTION, c.text)
+                        .id("graph-selection-path")
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
+                )
+                .when(index == 0, |el| el.child(self.graph_legend().gap_2()))
+                .child(
+                    self.button(
+                        "graph-guide",
+                        if limited {
+                            self.t("部分受限", "Limited")
+                        } else {
+                            self.t("说明", "Guide")
+                        },
+                        Some(if limited { I::CircleAlert } else { I::Info }),
+                        Tone::Quiet,
+                        cx,
+                        move |s, _, _| s.dialog = Some(Dialog::Info(guide.into(), message.clone())),
+                    )
+                    .h(control_height)
+                    .px_1()
+                    .focusable()
+                    .tab_stop(true)
+                    .aria_description(format!("{guide} · {source}"))
+                    .tooltip(move |w, cx| Tooltip::new(source).build(w, cx)),
+                );
+        } else {
+            let full_path = title.clone();
+            bottom = bottom
+                .px_4()
+                .child(icon(I::MousePointerClick, 16., c.muted))
+                .child(
+                    stack()
+                        .id("graph-selection-path")
+                        .flex_1()
+                        .tooltip(move |w, cx| Tooltip::new(full_path.clone()).build(w, cx))
+                        .child(strong(title, 13., c.text).truncate())
+                        .child(text(hint.to_owned(), 12., c.muted).truncate()),
+                );
+        }
         if index != 0 && selected.open && selected.pages > 1 {
-            bottom = bottom.child(self.branch_pager(selected, cx));
+            bottom = bottom.child(self.branch_pager(selected, frame.selection, cx));
         }
         if service.is_some() {
             if index != 0 {
                 let center = name.clone();
-                bottom = bottom.child(self.button(
-                    "recenter",
-                    self.t("设为中心", "Center here"),
-                    Some(I::CircleDot),
-                    Tone::Quiet,
-                    cx,
-                    move |s, w, cx| {
-                        s.center_service(center.clone(), w, cx);
-                    },
-                ));
+                bottom = bottom.child(
+                    self.button(
+                        "recenter",
+                        self.t("设为中心", "Center here"),
+                        Some(I::CircleDot),
+                        Tone::Quiet,
+                        cx,
+                        move |s, w, cx| {
+                            s.center_service(center.clone(), w, cx);
+                        },
+                    )
+                    .h(control_height)
+                    .focusable()
+                    .tab_stop(true),
+                );
             }
-            bottom = bottom.child(self.button(
-                "graph-detail",
-                self.t("服务详情", "Details"),
-                Some(I::ArrowUpRight),
-                Tone::Selected,
-                cx,
-                move |s, w, cx| s.jump(Target::Service(name.clone()), w, cx),
-            ));
+            bottom = bottom.child(
+                self.button(
+                    "graph-detail",
+                    self.t("服务详情", "Details"),
+                    Some(I::ArrowUpRight),
+                    Tone::Selected,
+                    cx,
+                    move |s, w, cx| s.jump(Target::Service(name.clone()), w, cx),
+                )
+                .h(control_height)
+                .focusable()
+                .tab_stop(true),
+            );
         }
         bottom
     }
 
     pub(super) fn graph_view(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
-        let c = self.c;
         let Some(Target::Service(root)) = &self.selected else {
             return self
                 .empty(self.t("未找到对应的服务", "No service found"))
                 .when(!self.query.is_empty(), |el| {
-                    el.child(self.button(
-                        "clear-graph-search",
-                        self.t("清除搜索", "Clear search"),
-                        Some(I::Close),
-                        Tone::Selected,
-                        cx,
-                        |s, w, cx| {
-                            s.search.update(cx, |i, cx| i.set_value("", w, cx));
-                            s.update_query(String::new(), cx);
-                            s.focus.focus(w, cx);
-                        },
-                    ))
+                    el.child(
+                        self.button(
+                            "clear-graph-search",
+                            self.t("清除搜索", "Clear search"),
+                            Some(I::Close),
+                            Tone::Selected,
+                            cx,
+                            |s, w, cx| {
+                                s.search.update(cx, |i, cx| i.set_value("", w, cx));
+                                s.update_query(String::new(), cx);
+                                s.focus.focus(w, cx);
+                            },
+                        )
+                        .focusable()
+                        .tab_stop(true),
+                    )
                 });
         };
+        let frame = graph_frame(
+            window.viewport_size(),
+            window.rem_size(),
+            self.compact,
+            self.short,
+        );
         let instant = cx.reduce_motion() || window.last_input_was_keyboard();
         let map = self.graph.prepare(
             &self.index.graph,
             root,
             window,
-            self.compact,
+            frame.canvas,
             self.short,
             instant,
         );
-        let hint = if self.index.graph.incomplete {
-            self.t(
-                "部分依赖组或权限受限，显示的是已知关系。",
-                "Some service groups or permissions limit available relationships.",
-            )
-        } else {
-            self.t(
-                "关系来自本机服务控制管理器。",
-                "Dependencies from the local Service Control Manager.",
-            )
-        };
-        let mut strip = line().gap_3().px_1().flex_shrink_0();
-        for state in [State::Running, State::Stopped, State::Unknown] {
-            let (label, fg) = self.state(state);
-            strip = strip.child(line().gap_1().child(dot(fg)).child(text(
-                label,
-                design::CAPTION,
-                c.muted,
-            )));
-        }
-        strip = strip
-            .child(spacer())
-            .child(text(hint, design::CAPTION, c.muted).truncate());
         line()
             .min_h_0()
             .flex_1()
             .items_stretch()
             .gap(gpui::rems(SIDEBAR_GAP_REM))
-            .child(self.graph_list(cx))
+            .child(self.graph_list(&frame, cx))
             .child(
                 stack()
                     .flex_1()
@@ -1296,13 +1403,17 @@ impl Shell {
                         self.panel()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.graph_heading(&map, cx))
+                            .child(self.graph_heading(&map, &frame, cx))
                             .child(self.divider())
-                            .child(self.graph_canvas(&map, window, cx))
+                            .child(self.graph_canvas(&map, &frame, window, cx))
                             .child(self.divider())
-                            .child(self.graph_selection(&map, cx)),
+                            .child(self.graph_selection(&map, &frame, cx)),
                     )
-                    .child(strip),
+                    .when(!frame.inline, |el| {
+                        el.child(self.graph_legend().px_1().child(spacer()).child(
+                            text(self.graph_source(), design::CAPTION, self.c.muted).truncate(),
+                        ))
+                    }),
             )
     }
 }
@@ -1580,7 +1691,7 @@ impl Shell {
         true
     }
 
-    fn related_list(&self, b: &Browser, cx: &Cx) -> Div {
+    fn related_list(&self, b: &Browser, frame: &GraphFrame, cx: &Cx) -> Div {
         let c = self.c;
         let mut panel = self
             .panel()
@@ -1591,7 +1702,7 @@ impl Shell {
                 line()
                     .gap_2()
                     .px_3()
-                    .h(px(HEADER_HEIGHT))
+                    .h(px(frame.header))
                     .flex_shrink_0()
                     .child(icon(I::Waypoints, 16., c.accent))
                     .child(strong(self.t("关联服务", "Related"), 14., c.text))
@@ -1611,27 +1722,47 @@ impl Shell {
             panel = panel.child(self.inspection_note(b));
         }
         if b.matches.is_empty() {
+            let title = self.t("无匹配的关联项", "No related matches");
+            let empty = if frame.inline {
+                // Both reset actions must still fit below the inspection note.
+                stack()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .child(text(title, 13., c.muted))
+            } else {
+                self.empty(title)
+            };
             return panel.child(
-                self.empty(self.t("无匹配的关联项", "No related matches"))
+                empty
                     .when(b.checked_only, |el| {
-                        el.child(self.button(
-                            "all-related",
-                            self.t("不限状态", "All states"),
-                            None,
-                            Tone::Selected,
-                            cx,
-                            |s, w, cx| s.toggle_checks(w, cx),
-                        ))
+                        el.child(
+                            self.button(
+                                "all-related",
+                                self.t("不限状态", "All states"),
+                                None,
+                                Tone::Selected,
+                                cx,
+                                |s, w, cx| s.toggle_checks(w, cx),
+                            )
+                            .focusable()
+                            .tab_stop(true),
+                        )
                     })
                     .when(!self.query.is_empty(), |el| {
-                        el.child(self.button(
-                            "clear-related-query",
-                            self.t("清除搜索", "Clear search"),
-                            None,
-                            Tone::Quiet,
-                            cx,
-                            |s, w, cx| s.clear_query(w, cx),
-                        ))
+                        el.child(
+                            self.button(
+                                "clear-related-query",
+                                self.t("清除搜索", "Clear search"),
+                                None,
+                                Tone::Quiet,
+                                cx,
+                                |s, w, cx| s.clear_query(w, cx),
+                            )
+                            .focusable()
+                            .tab_stop(true),
+                        )
                     }),
             );
         }
@@ -1730,6 +1861,53 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_windows_keep_three_rows_visible_when_a_branch_opens() {
+        // B, D and E are known only by name on a restricted inventory.
+        let graph = Graph::build(&[
+            Service {
+                name: "A".into(),
+                dependencies: vec!["B".into(), "C".into()],
+                ..Service::default()
+            },
+            Service {
+                name: "C".into(),
+                dependencies: vec!["D".into(), "E".into()],
+                ..Service::default()
+            },
+        ]);
+        assert!(graph.incomplete);
+        for (width, height, inline) in [(805., 396., true), (863., 428., true), (880., 590., false)]
+        {
+            for english in [false, true] {
+                let ui = design::layout(width, height, english);
+                let frame = graph_frame(size(px(width), px(height)), px(14.), ui.compact, ui.short);
+                assert_eq!(frame.inline, inline);
+                let mut diagram = Diagram {
+                    branches: Branches::new(&graph, "A", false),
+                    ..Diagram::default()
+                };
+                let layout =
+                    |g: &Diagram| Layout::with_branches(&graph, "A", false, &g.branches, 3);
+                diagram.branches.toggle("C");
+                diagram.scene = diagram.positioned(&layout(&diagram), frame.canvas);
+                diagram.toggle("C");
+                let expanded = layout(&diagram);
+                assert_eq!(expanded.rows, 3);
+                for fit in [false, true] {
+                    if fit {
+                        diagram.fit();
+                    }
+                    let scene = diagram.positioned(&expanded, frame.canvas);
+                    for card in scene.cards.values() {
+                        assert!(card.pos.y >= px(-0.01));
+                        assert!(card.pos.y + px(H * scene.zoom) <= frame.canvas.height + px(0.01));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn keyboard_zoom_keeps_focus_until_the_pending_step_reaches_the_limit() {
