@@ -3,12 +3,13 @@ use crate::updates::{Check, Failure, parse_latest};
 use std::{ffi::c_void, ptr};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE},
         Networking::WinHttp::*,
-        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
+        Security::{
+            CheckTokenMembership, CreateWellKnownSid, PSID, SECURITY_MAX_SID_SIZE,
+            WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid,
+        },
     },
-    core::{Error, PCWSTR, w},
+    core::{BOOL, Error, PCWSTR, w},
 };
 
 struct HttpHandle(*mut c_void);
@@ -115,28 +116,38 @@ fn request() -> Check {
     }
 }
 
-/// Reports the current process token without requesting elevation.
+/// A restricted token can report TokenElevation even when the Administrators
+/// group is disabled. Check effective membership without requesting privileges.
 pub fn elevated() -> Option<bool> {
+    effective_member(WinBuiltinAdministratorsSid)
+}
+
+fn effective_member(group: WELL_KNOWN_SID_TYPE) -> Option<bool> {
+    let mut storage = [0_u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
+    let mut bytes = size_of_val(&storage) as u32;
+    let sid = PSID(storage.as_mut_ptr().cast());
+    let mut member = BOOL::default();
+    // SAFETY: SID subauthorities are DWORD-aligned. The buffer stays live
+    // through both calls, and only a successfully initialized SID is queried.
     unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut info = TOKEN_ELEVATION::default();
-        let mut len = 0;
-        let read = GetTokenInformation(
-            token,
-            TokenElevation,
-            Some(ptr::from_mut(&mut info).cast()),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut len,
-        );
-        let _ = CloseHandle(token);
-        read.ok().map(|()| info.TokenIsElevated != 0)
+        CreateWellKnownSid(group, None, Some(sid), &mut bytes).ok()?;
+        CheckTokenMembership(None, sid, &mut member).ok()?;
     }
+    Some(member.as_bool())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_membership_distinguishes_non_members_from_lookup_failures() {
+        use windows::Win32::Security::WinNullSid;
+
+        assert!(elevated().is_some());
+        assert_eq!(effective_member(WinNullSid), Some(false));
+        assert_eq!(effective_member(WELL_KNOWN_SID_TYPE(-1)), None);
+    }
 
     #[test]
     fn retries_a_connection_failure_only_once() {
