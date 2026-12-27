@@ -2,7 +2,6 @@ use super::*;
 
 impl Shell {
     pub(super) fn shortcut_panel(&self, head: Div, groups: Div, inset: f32) -> Div {
-        let scroll = &self.preferences.shortcuts;
         stack()
             .size_full()
             .child(
@@ -19,18 +18,11 @@ impl Shell {
                     .child(Kbd::label("Page Down")),
             )
             .child(
-                stack()
-                    .relative()
-                    .flex_1()
-                    .child(
-                        stack()
-                            .id("shortcut-groups")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(scroll)
-                            .child(groups.px(px(inset)).pb(px(inset))),
-                    )
-                    .vertical_scrollbar(scroll),
+                self.preferences.content_area(
+                    stack()
+                        .id("shortcut-groups")
+                        .child(groups.px(px(inset)).pb(px(inset))),
+                ),
             )
     }
 
@@ -68,6 +60,10 @@ impl Shell {
                     (
                         self.t("首个 / 末个分类", "First / Last category"),
                         "Home / End",
+                    ),
+                    (
+                        self.t("翻阅当前分类", "Scroll current section"),
+                        "Page Up / Page Down",
                     ),
                     (
                         self.t("调整动效或刷新间隔", "Change motion or refresh interval"),

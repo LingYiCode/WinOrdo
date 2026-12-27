@@ -523,8 +523,24 @@ public static class WinOrdoSearchTest {
         focus(40,281,125,"About category");
         if (Region(child,204,287,7,12,countBlue:true)<12*dpi*0.75)
             throw new Exception("The six settings categories should fit without a scrollbar.");
+        // Read only the active pane. The Shortcuts title stays above its scrolling list.
+        Func<long> settingsBody = () => Region(child,235,196,180,34);
+        Action<string,bool> pageSettings = (section,pinned) => {
+            long top=settingsBody(), header=Region(child,235,156,125,25);
+            Key(child,34);
+            if (settingsBody()==top || (pinned && Region(child,235,156,125,25)!=header))
+                throw new Exception("Cannot page through " + section);
+            Key(child,33);
+            if (settingsBody()!=top) throw new Exception("Page Up did not restore " + section);
+        };
+        pageSettings("About",false);
+        Key(child,38);
+        pageSettings("Local data",false);
+        Key(child,38);
+        pageSettings("Shortcuts",true);
         Key(child,36); // Home
         focus(40,149,125,"Appearance category");
+        pageSettings("Appearance",false);
 
         // Only the shorter viewport needs to scroll the categories.
         resizeClient(370);
@@ -588,6 +604,9 @@ public static class WinOrdoSearchTest {
         };
         jump("Components");
         focus(616,317,130,"Components after Quick jump");
+        long destination=settingsBody();
+        Key(child,33); // Page Up after a deep link must move the same pane.
+        if (settingsBody()==destination) throw new Exception("Quick jump content did not page up.");
 
         // Exact options reveal their whole group without applying the option.
         string data = System.IO.Path.Combine(child.StartInfo.WorkingDirectory,"winordo-data");

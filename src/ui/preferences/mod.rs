@@ -144,7 +144,6 @@ impl SettingControl {
 struct SettingJump {
     control: SettingControl,
     focus: FocusHandle,
-    scroll: ScrollHandle,
 }
 
 struct SidebarLayout {
@@ -197,7 +196,7 @@ impl SidebarLayout {
 pub(super) struct Panel {
     pub(super) active: Section,
     categories: ScrollHandle,
-    shortcuts: ScrollHandle,
+    content: ScrollHandle,
     revealed_at_height: Option<Pixels>,
     hover: Option<Section>,
     sequence: usize,
@@ -221,11 +220,24 @@ enum PaneChange {
 }
 
 impl Panel {
-    fn page_shortcuts(&self, key: &gpui::Keystroke) -> bool {
-        self.active == Section::Keys
-            && !key.modifiers.modified()
+    fn page_content(&self, key: &gpui::Keystroke) -> bool {
+        !key.modifiers.modified()
             && matches!(key.key.as_str(), "pageup" | "pagedown")
-            && scroll_dialog_body(&self.shortcuts, &key.key)
+            && scroll_dialog_body(&self.content, &key.key)
+    }
+
+    // Wheel, Tab reveal, quick jumps and paging must move the same viewport.
+    fn content_area(&self, body: gpui::Stateful<Div>) -> Div {
+        stack()
+            .relative()
+            .flex_1()
+            .overflow_hidden()
+            .child(
+                body.size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.content),
+            )
+            .vertical_scrollbar(&self.content)
     }
 
     fn jump_focus(&self, control: SettingControl) -> Option<&FocusHandle> {
@@ -256,9 +268,7 @@ impl Panel {
     }
 
     fn select_at(&mut self, target: Section, within: bool, keyboard: bool, now: Instant) {
-        if target == Section::Keys {
-            self.shortcuts = ScrollHandle::new();
-        }
+        self.content = ScrollHandle::new();
         self.revealed_at_height = None;
         self.jump = None;
         self.hover = None;
@@ -311,8 +321,8 @@ impl Shell {
 
     pub(super) fn jump_to_setting(&mut self, control: SettingControl, w: &mut Window, cx: &mut Cx) {
         self.open_setting(control.section(), w, cx);
-        let scroll = ScrollHandle::new();
-        scroll.scroll_to_item(control.group());
+        self.preferences.content.set_offset(Default::default());
+        self.preferences.content.scroll_to_item(control.group());
         let focus = match control {
             SettingControl::About(AboutControl::Notes) => self.notes_focus(cx).clone(),
             SettingControl::About(item) => {
@@ -322,11 +332,7 @@ impl Shell {
             _ => cx.focus_handle(),
         };
         focus.focus(w, cx);
-        self.preferences.jump = Some(SettingJump {
-            control,
-            focus,
-            scroll,
-        });
+        self.preferences.jump = Some(SettingJump { control, focus });
     }
 
     pub(super) fn open_setting(&mut self, section: Section, w: &mut Window, cx: &mut Cx) {
@@ -337,7 +343,9 @@ impl Shell {
             self.visits.push(self.current_view(cx));
         } else {
             self.preferences.revealed_at_height = None;
-            self.preferences.jump = None;
+            if self.preferences.jump.take().is_some() {
+                self.preferences.content = ScrollHandle::new();
+            }
             self.focus.focus(w, cx);
             cx.notify();
             return;
@@ -361,7 +369,7 @@ impl Shell {
         {
             return false;
         }
-        if self.preferences.page_shortcuts(key) {
+        if self.preferences.page_content(key) {
             return true;
         }
         let section = self.preferences.active;
@@ -597,23 +605,15 @@ impl Shell {
             .flex_1()
             .items_stretch()
             .child(self.sidebar(w, cx));
-        if let Some(jump) = &self.preferences.jump {
+        if self.preferences.jump.is_some() {
             // Enter and pointer navigation don't dispatch GPUI Kit's Tab reveal.
             // Expose the actual groups directly to the one-shot scroll request.
             return frame.child(
-                stack()
-                    .relative()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(
-                        inner
-                            .id(("setting-destination", section as usize))
-                            .size_full()
-                            .p(px(inset))
-                            .overflow_y_scroll()
-                            .track_scroll(&jump.scroll),
-                    )
-                    .vertical_scrollbar(&jump.scroll),
+                self.preferences.content_area(
+                    inner
+                        .id(("setting-destination", section as usize))
+                        .p(px(inset)),
+                ),
             );
         }
         let head = line()
@@ -672,17 +672,18 @@ impl Shell {
             }
             PaneChange::Initial => panel.into_any_element(),
         };
-        let content = if section == Section::Keys {
-            body
+        if section == Section::Keys {
+            frame.child(stack().flex_1().overflow_hidden().child(body))
         } else {
-            stack()
-                .id(("preference-content", section as usize))
-                .flex_1()
-                .overflow_y_scrollbar()
-                .child(body)
-                .into_any_element()
-        };
-        frame.child(stack().flex_1().overflow_hidden().child(content))
+            frame.child(
+                self.preferences.content_area(
+                    stack()
+                        .id(("preference-content", section as usize))
+                        .restrict_scroll_to_axis()
+                        .child(body),
+                ),
+            )
+        }
     }
 }
 
@@ -691,22 +692,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shortcut_pages_leave_category_navigation_and_other_sections_alone() {
+    fn paging_moves_only_the_active_settings_content() {
         let mut panel = Panel::default();
-        let page =
-            |panel: &Panel, name| panel.page_shortcuts(&gpui::Keystroke::parse(name).unwrap());
-        panel.select(Section::Keys, true, true);
-        for name in ["pageup", "pagedown"] {
-            assert!(page(&panel, name));
+        let page = |panel: &Panel, name| panel.page_content(&gpui::Keystroke::parse(name).unwrap());
+        panel.categories.set_offset(gpui::point(px(0.), px(-24.)));
+        for section in Section::ALL {
+            panel.select(section, true, true);
+            assert_eq!(panel.content.offset().y, px(0.));
+            for name in ["pageup", "pagedown"] {
+                assert!(page(&panel, name));
+            }
+            panel.content.set_offset(gpui::point(px(0.), px(-120.)));
+            for name in [
+                "up",
+                "down",
+                "left",
+                "right",
+                "home",
+                "end",
+                "shift-pagedown",
+                "ctrl-pageup",
+            ] {
+                assert!(!page(&panel, name));
+            }
+            assert_eq!(panel.content.offset().y, px(-120.));
+            assert_eq!(panel.categories.offset().y, px(-24.));
+            assert_eq!(panel.active, section);
         }
-        for name in ["up", "down", "home", "end", "shift-pagedown", "ctrl-f"] {
-            assert!(!page(&panel, name));
-        }
-        panel.shortcuts.set_offset(gpui::point(px(0.), px(-120.)));
-        panel.select(Section::About, true, true);
-        assert!(!page(&panel, "pagedown"));
-        panel.select(Section::Keys, true, false);
-        assert_eq!(panel.shortcuts.offset().y, px(0.));
     }
 
     #[test]
