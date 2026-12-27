@@ -429,79 +429,22 @@ impl Shell {
             |s, i, _, cx| s.choose_interval(i, cx),
         );
         let auto = self.prefs.refresh_seconds != 0;
-        let explanation = if auto {
-            self.t(
-                "调整间隔后立即计时，每次读取完成后开始下一轮。",
-                "The timer restarts when you change the interval or a read finishes.",
-            )
-        } else {
-            self.t(
-                "已关闭定时刷新。按 F5 可随时更新服务和任务列表。",
-                "No scheduled reads. Press F5 to update the service and task lists.",
-            )
-        };
         let now = Instant::now();
         let period = self.auto_refresh.period;
         let left = period.map_or(0, |p| p.remaining(now));
         let last = timestamp(self.auto_refresh.completed, "%H:%M:%S");
-        let next = if !auto {
-            self.t("未安排", "Not scheduled").to_owned()
-        } else if self.loading {
-            self.t("读取完成后", "After this read").to_owned()
-        } else if let Some(period) = period {
-            if left == 0 {
-                self.t("等待刷新", "Pending").to_owned()
-            } else {
-                let when = Local::now()
-                    + chrono::Duration::from_std(period.due.saturating_duration_since(now))
-                        .unwrap_or_default();
-                when.format("%H:%M:%S").to_string()
-            }
+        let result = if self.loading {
+            None
+        } else if self.auto_refresh.failed {
+            Some((
+                I::Info,
+                c.warn,
+                self.t("读取失败，保留原列表", "Read failed. Lists unchanged."),
+            ))
+        } else if self.preferences.refreshed.is_some() {
+            Some((I::CircleCheck, c.good, self.t("已刷新", "Updated")))
         } else {
-            "—".to_owned()
-        };
-        let column = |title: &'static str, value: String, ink| {
-            stack()
-                .flex_1()
-                .gap(px(4.))
-                .child(text(title, 13., c.muted))
-                .child(strong(value, if self.short { 18. } else { 21. }, ink))
-        };
-        let failed = self.auto_refresh.failed && !self.loading;
-        let recent = !self.loading && self.preferences.refreshed.is_some();
-        let (glyph, ink) = if failed {
-            (I::Info, c.warn)
-        } else if recent {
-            (I::CircleCheck, c.good)
-        } else if self.loading {
-            (I::RefreshCw, c.accent)
-        } else {
-            (I::Clock3, c.muted)
-        };
-        let status = if self.loading {
-            self.t("正在读取服务和计划任务…", "Reading services and tasks…")
-                .to_owned()
-        } else if failed {
-            self.t(
-                "上次读取失败，保留原列表。",
-                "Read failed. Previous lists retained.",
-            )
-            .to_owned()
-        } else if auto {
-            let prefix = if recent {
-                self.t("已刷新 · ", "Updated · ")
-            } else {
-                ""
-            };
-            if self.en() {
-                format!("{prefix}Refresh in {left} s")
-            } else {
-                format!("{prefix}还剩 {left} 秒")
-            }
-        } else if recent {
-            self.t("列表已更新", "Lists updated").to_owned()
-        } else {
-            self.t("按需刷新", "Refresh on demand").to_owned()
+            None
         };
         let action = self.t("立即刷新", "Refresh now");
         let disabled = self.loading || self.busy;
@@ -519,10 +462,80 @@ impl Shell {
                 |s, _, cx| s.refresh(cx),
             )
             .aria_label(action)
+            .aria_keyshortcuts("F5 Enter")
             .focus_visible(move |v| v.border_color(c.text))
-            .w(px(if self.en() { 135. } else { 112. }))
+            .w(px(if self.en() { 156. } else { 128. }))
+            .child(Kbd::label("F5"))
             .when(disabled, |v| v.opacity(0.62).cursor_default())
             .map(|button| read_button(button, disabled));
+        let inset = px(if self.short { 14. } else { 18. });
+        let actions = line()
+            .h(px(if self.short { 60. } else { 74. }))
+            .px(inset)
+            .gap_3()
+            .bg(c.nav)
+            .rounded_t(px(design::RADIUS_PANEL - 1.))
+            .child(
+                stack()
+                    .flex_shrink_0()
+                    .gap(px(1.))
+                    .child(text(
+                        self.t("上次成功刷新", "Last successful read"),
+                        13.,
+                        c.muted,
+                    ))
+                    .child(
+                        strong(last, if self.short { 18. } else { 21. }, c.text)
+                            .font_features(design::tabular()),
+                    ),
+            )
+            .child(line().flex_1().justify_end().gap_2().when_some(
+                result,
+                |row, (glyph, ink, label)| {
+                    row.child(icon(glyph, 15., ink))
+                        .child(text(label, 13., ink))
+                },
+            ))
+            .child(refresh);
+        let schedule = line()
+            .h(px(if self.short { 36. } else { 46. }))
+            .px(inset)
+            .gap_2()
+            .child(icon(I::Clock3, 15., c.muted));
+        let schedule = if !auto {
+            schedule.child(text(
+                self.t(
+                    "启动应用或完成操作后仍会刷新列表。",
+                    "Lists still refresh at startup and after changes.",
+                ),
+                13.,
+                c.muted,
+            ))
+        } else if let Some(period) = period.filter(|_| left > 0) {
+            let when = Local::now()
+                + chrono::Duration::from_std(period.due.saturating_duration_since(now))
+                    .unwrap_or_default();
+            let countdown = if self.en() {
+                format!("In {left} s")
+            } else {
+                format!("还剩 {left} 秒")
+            };
+            schedule
+                .child(text(self.t("下次刷新", "Next refresh"), 13., c.muted))
+                .child(
+                    strong(when.format("%H:%M:%S").to_string(), 14., c.text)
+                        .font_features(design::tabular()),
+                )
+                .child(spacer())
+                .child(strong(countdown, 13., c.accent).font_features(design::tabular()))
+        } else {
+            let label = if self.loading {
+                self.t("读取完成后重新计时", "Timer restarts after this read")
+            } else {
+                self.t("等待刷新", "Refresh pending")
+            };
+            schedule.child(text(label, 13., c.muted))
+        };
         let progress = period.map_or(0., |p| 1. - left as f32 / p.seconds as f32);
         // Ease only the short step at a second boundary. A new interval
         // starts at zero immediately, with no backwards sweep or idle loop.
@@ -538,73 +551,26 @@ impl Shell {
             w,
             cx,
         );
-        let card = stack()
+        let card = self
+            .panel()
             .w_full()
             .flex_shrink_0()
-            .bg(c.nav)
-            .rounded(px(11.))
-            .p(px(if self.short { 15. } else { 21. }))
-            .gap(px(if self.short { 14. } else { 20. }))
-            .child(
-                line()
-                    .w_full()
-                    .gap_4()
-                    .child(column(
-                        self.t("上次成功刷新", "Last successful read"),
-                        last,
-                        c.text,
-                    ))
-                    .child(div().w(px(1.)).h(px(38.)).bg(c.line))
-                    .child(column(
-                        self.t("下次刷新", "Next refresh"),
-                        next,
-                        if auto { c.accent } else { c.muted },
-                    )),
-            )
+            .child(actions)
             .child(
                 line().h(px(4.)).w_full().child(
                     div()
                         .w_full()
-                        .rounded_full()
                         .bg(c.line)
                         .h(px(if auto { 4. } else { 1. }))
-                        .child(
-                            div()
-                                .rounded_full()
-                                .bg(c.accent)
-                                .h_full()
-                                .w(relative(progress)),
-                        ),
+                        .child(div().bg(c.accent).h_full().w(relative(progress))),
                 ),
             )
-            .child(
-                line()
-                    .gap_2()
-                    .child(icon(glyph, 16., ink))
-                    .child(text(
-                        status,
-                        13.,
-                        if recent || failed { ink } else { c.text },
-                    ))
-                    .child(spacer())
-                    .child(Kbd::label("F5"))
-                    .child(refresh),
-            );
+            .child(schedule);
         stack()
             .flex_shrink_0()
             .w_full()
-            .gap(px(if self.short { 13. } else { 20. }))
-            .child(
-                stack()
-                    .gap_2()
-                    .child(strong(
-                        self.t("列表刷新间隔", "Refresh interval"),
-                        14.,
-                        c.text,
-                    ))
-                    .child(selector.map(reveal_on_focus))
-                    .child(text(explanation, 13., c.muted)),
-            )
+            .gap(px(if self.short { 8. } else { 14. }))
+            .child(selector.map(reveal_on_focus))
             .child(card)
             .child(self.note(
                 I::Activity,
@@ -613,6 +579,15 @@ impl Shell {
                     "Resource usage is sampled separately every 3 seconds.",
                 ),
             ))
+            .when(auto, |v| {
+                v.child(self.note(
+                    I::RefreshCw,
+                    self.t(
+                        "调整间隔或刷新完成后重新计时。",
+                        "The timer restarts when you change the interval or a read finishes.",
+                    ),
+                ))
+            })
     }
 }
 

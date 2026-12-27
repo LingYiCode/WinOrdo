@@ -338,7 +338,7 @@ public static class WinOrdoSearchTest {
     static long RefreshStamp(Process child) {
         long last=0;
         for(int i=0;i<20;i++) {
-            long current=Region(child,245,349,132,24);
+            long current=Region(child,245,278,122,22);
             if(current!=0 && current==last) return current;
             last=current;
             Thread.Sleep(75);
@@ -380,7 +380,7 @@ public static class WinOrdoSearchTest {
         if(System.IO.File.ReadAllText(prefs).Contains("reduced_motion")) throw new Exception("System motion override remained.");
         Key(child,39);
         Key(child,40);
-        Click(child,(int)(541*dpi),(int)(251*dpi));
+        Click(child,(int)(541*dpi),(int)(219*dpi));
         ExpectFile(config,"refresh_seconds = 30");
         // A read-only temporary config must not advance the active selection.
         System.IO.File.SetAttributes(config,System.IO.FileAttributes.ReadOnly);
@@ -405,12 +405,12 @@ public static class WinOrdoSearchTest {
         WaitForRead(child,manual,8000);
         // Give the read time to finish and a new period to start.
         Thread.Sleep(900);
-        Click(child,(int)(294*dpi),(int)(250*dpi));
+        Click(child,(int)(294*dpi),(int)(219*dpi));
         ExpectFile(config,"refresh_seconds = 0");
         long stopped=RefreshStamp(child);
         Thread.Sleep(16800);
         if(stopped!=RefreshStamp(child)) throw new Exception("Manual mode failed to cancel a scheduled read.");
-        Click(child,(int)(773*dpi),(int)(417*dpi));
+        Click(child,(int)(773*dpi),(int)(278*dpi));
         WaitForRead(child,stopped,4000);
         Key(child,112);
         CheckStep(child,1);

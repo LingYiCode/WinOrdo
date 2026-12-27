@@ -481,11 +481,11 @@ impl Shell {
                 },
             )
             .when(section == Section::Refresh, |v| {
-                v.child(if self.prefs.refresh_seconds == 0 {
-                    pill(self.t("手动模式", "Manual"), c.muted)
-                } else {
-                    pill(self.t("自动刷新", "Automatic"), c.good)
-                })
+                v.child(Kbd::label("← →")).child(text(
+                    self.t("调整间隔", "Change interval"),
+                    13.,
+                    c.muted,
+                ))
             });
         let inset = if self.compact || self.short { 16. } else { 24. };
         let panel = stack()
