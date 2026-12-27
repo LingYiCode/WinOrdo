@@ -150,54 +150,38 @@ impl Shell {
         body
     }
 
-    pub(super) fn data_pane(&self, cx: &Cx) -> Div {
+    pub(super) fn copy_data_path(&self, cx: &Cx) -> impl IntoElement {
+        self.button(
+            "prefs-copy",
+            self.t("复制路径", "Copy path"),
+            Some(I::Copy),
+            Tone::Neutral,
+            cx,
+            |s, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(s.dir.display().to_string()));
+                s.acknowledge(
+                    s.t("已复制数据目录路径", "Folder path copied").to_owned(),
+                    cx,
+                );
+            },
+        )
+        .aria_description(self.t(
+            "本地数据目录的完整路径",
+            "Full path to the local data folder",
+        ))
+        .focusable()
+        .tab_stop(true)
+        .map(reveal_on_focus)
+    }
+
+    pub(super) fn data_pane(&self) -> Div {
         let c = self.c;
-        let copy = self.t("复制路径", "Copy path");
-        let mut details = stack()
-            .w_full()
-            .gap_3()
+        let mut files = stack()
+            .id("data-files")
+            .role(Role::List)
+            .aria_label(self.t("文件用途", "Local files and their purpose"))
             .flex_shrink_0()
-            .child(
-                line()
-                    .gap_2()
-                    .child(icon(I::Database, 16., c.accent))
-                    .child(strong(
-                        self.t("本地数据目录", "Local data folder"),
-                        14.,
-                        c.text,
-                    ))
-                    .child(spacer())
-                    .child(
-                        self.button(
-                            "prefs-copy",
-                            copy,
-                            Some(I::Copy),
-                            Tone::Neutral,
-                            cx,
-                            |s, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    s.dir.display().to_string(),
-                                ));
-                                s.acknowledge(
-                                    s.t("已复制数据目录路径", "Folder path copied").to_owned(),
-                                    cx,
-                                );
-                            },
-                        )
-                        .role(Role::Button)
-                        .aria_label(copy)
-                        .focusable()
-                        .tab_stop(true)
-                        .focus_visible(move |v| v.border_color(c.accent))
-                        .map(reveal_on_focus),
-                    ),
-            )
-            .child(
-                text(self.dir.display().to_string(), 13., c.text)
-                    .bg(c.nav)
-                    .rounded(px(7.))
-                    .p_3(),
-            );
+            .gap(px(if self.short { 5. } else { 8. }));
         for (file, note) in [
             (
                 "config.toml",
@@ -229,16 +213,98 @@ impl Shell {
                 self.t("操作记录与配置快照", "Operation history and snapshots"),
             ),
         ] {
-            details = details.child(
-                line()
-                    .gap_3()
-                    .child(text(file, 13., c.text).w(px(151.)))
-                    .child(text(note, 13., c.muted).flex_1()),
-            );
+            files = files.child(data_file(file, note, c));
         }
-        details.child(self.divider())
-            .child(self.note(I::ShieldCheck,self.t("数据只保存在本地。任务 XML 可能含有私密参数，请妥善保管备份和导出文件。",
-                "Data stays on this computer. Protect backups and exports because task XML can contain private arguments.")))
-            .children(self.data.warnings.iter().map(|message|text(self.data_warning(message),12.,c.warn)))
+        stack()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(if self.short { 9. } else { 14. }))
+            .child(
+                line()
+                    .items_start()
+                    .gap_2()
+                    .bg(c.nav)
+                    .rounded(px(7.))
+                    .px_3()
+                    .py_2()
+                    .child(icon(I::FolderOpen, 16., c.muted).mt(px(1.)))
+                    .child(text(self.dir.display().to_string(), 13., c.text).flex_1().min_w_0()),
+            )
+            .child(
+                stack()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(file_columns(
+                        strong(self.t("文件", "File"), 12., c.muted),
+                        strong(self.t("用途", "Purpose"), 12., c.muted),
+                    ))
+                    .child(self.divider())
+                    .child(files),
+            )
+            .child(self.divider())
+            .child(self.note(
+                I::ShieldCheck,
+                self.t(
+                    "数据只保存在本地。任务 XML 可能含有私密参数，请妥善保管备份和导出文件。",
+                    "Data stays on this computer. Protect backups and exports because task XML can contain private arguments.",
+                ),
+            ))
+            .when(!self.data.warnings.is_empty(), |pane| {
+                let title = self.t("数据受限", "Data limitations");
+                pane.child(
+                    stack()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .child(
+                            line()
+                                .gap_2()
+                                .child(icon(I::CircleAlert, 15., c.warn))
+                                .child(strong(title, 13., c.warn)
+                                    .id("data-limitations")
+                                    .role(Role::Heading)
+                                    .aria_level(1)
+                                    .aria_label(title)),
+                        )
+                        .children(self.data.warnings.iter().map(|message| {
+                            text(self.data_warning(message), 12., c.text).pl(px(22.))
+                        })),
+                )
+            })
+    }
+}
+
+fn file_columns(name: Div, purpose: Div) -> Div {
+    line()
+        .items_start()
+        .gap_3()
+        .child(name.w(px(140.)).flex_shrink_0())
+        .child(purpose.flex_1().min_w_0())
+}
+
+fn data_file(file: &'static str, purpose: &'static str, c: Colors) -> gpui::Stateful<Div> {
+    file_columns(text(file, 13., c.text), text(purpose, 13., c.muted))
+        .id(file)
+        .role(Role::ListItem)
+        .aria_label(file)
+        .aria_description(purpose)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_files_expose_their_name_and_purpose_together() {
+        use gpui::{Element, accesskit::Node};
+
+        let colors = design::palette(false, Accent::Azure);
+        for purpose in ["操作记录与配置快照", "Operation history and snapshots"] {
+            let row = data_file("history.sqlite3", purpose, colors);
+            let mut node = Node::new(row.a11y_role().unwrap());
+            row.write_a11y_info(&mut node);
+            assert_eq!(node.role(), Role::ListItem);
+            assert_eq!(node.label(), Some("history.sqlite3"));
+            assert_eq!(node.description(), Some(purpose));
+        }
     }
 }

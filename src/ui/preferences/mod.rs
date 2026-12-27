@@ -594,7 +594,7 @@ impl Shell {
             Section::Motion => self.motion_pane(w, cx),
             Section::Refresh => self.refresh_pane(w, cx),
             Section::Keys => self.keys_pane(),
-            Section::Data => self.data_pane(cx),
+            Section::Data => self.data_pane(),
             Section::About => self.about_pane(cx),
         };
         let inset = if self.compact || self.short { 16. } else { 24. };
@@ -621,6 +621,9 @@ impl Shell {
             .gap_2()
             .child(strong(section.label(self.en()), 19., c.text))
             .child(spacer())
+            .when(section == Section::Data, |v| {
+                v.child(self.copy_data_path(cx))
+            })
             .when(
                 section == Section::Motion && self.ui.reduced_motion.is_none(),
                 |v| {
@@ -646,6 +649,7 @@ impl Shell {
                 .flex_shrink_0()
                 .p(px(inset))
                 .gap(px(if self.short { 12. } else { 19. }))
+                .when(section == Section::Data, |el| el.gap_2())
                 .when(section != Section::About, |el| el.child(head))
                 .child(inner)
         };
