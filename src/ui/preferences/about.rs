@@ -4,6 +4,71 @@ use gpui_kit::component::{Sizable, spinner::Spinner, switch::Switch, tooltip::To
 use std::path::Path;
 use winordo::updates::{self, CURRENT, Failure, PROJECT, Updates, VERSION};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum AboutControl {
+    Notes,
+    Check,
+    Automatic,
+    Repository,
+    Guide,
+    Feedback,
+    Releases,
+    License,
+    Components,
+}
+
+impl AboutControl {
+    pub(in crate::ui) const ALL: [Self; 9] = [
+        Self::Notes,
+        Self::Check,
+        Self::Automatic,
+        Self::Repository,
+        Self::Guide,
+        Self::Feedback,
+        Self::Releases,
+        Self::License,
+        Self::Components,
+    ];
+
+    pub(in crate::ui) fn label(self, en: bool) -> &'static str {
+        let (zh, english) = match self {
+            Self::Notes => ("本版更新", "What's new"),
+            Self::Check => ("检查更新", "Check for updates"),
+            Self::Automatic => ("自动检查更新", "Check for updates automatically"),
+            Self::Repository => ("项目主页", "Repository"),
+            Self::Guide => ("使用指南", "User guide"),
+            Self::Feedback => ("问题反馈", "Feedback"),
+            Self::Releases => ("历史版本", "All releases"),
+            Self::License => ("AGPL-3.0-only", "AGPL-3.0-only"),
+            Self::Components => ("开源组件", "Components"),
+        };
+        if en { english } else { zh }
+    }
+
+    pub(in crate::ui) fn exact(query: &str) -> Option<Self> {
+        let query = query.trim();
+        Self::ALL
+            .into_iter()
+            .find(|item| item.label(false) == query || item.label(true).eq_ignore_ascii_case(query))
+    }
+
+    // Direct children of about_pane, measured by GPUI before its first paint.
+    fn group(self) -> usize {
+        match self {
+            Self::Notes => 0,
+            Self::Check | Self::Automatic => 1,
+            Self::Repository | Self::Guide | Self::Feedback => 3,
+            Self::Releases | Self::License | Self::Components => 4,
+        }
+    }
+}
+
+pub(super) struct AboutJump {
+    control: AboutControl,
+    pub(super) focus: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+}
+
 pub(in crate::ui) struct ReleaseCheck {
     settings: Updates,
     timer: Option<gpui::Task<()>>,
@@ -77,6 +142,34 @@ fn release_heading(index: usize, title: &'static str, color: Hsla) -> gpui::Stat
 }
 
 impl Shell {
+    pub(in crate::ui) fn jump_to_about(
+        &mut self,
+        control: AboutControl,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.open_setting(Section::About, w, cx);
+        let scroll = ScrollHandle::new();
+        scroll.scroll_to_item(control.group());
+        let focus = cx
+            .focus_handle()
+            .tab_stop(control != AboutControl::Automatic);
+        focus.focus(w, cx);
+        self.preferences.about_jump = Some(AboutJump {
+            control,
+            focus,
+            scroll,
+        });
+    }
+
+    fn about_target(&self, control: AboutControl) -> Option<&FocusHandle> {
+        self.preferences
+            .about_jump
+            .as_ref()
+            .filter(|jump| jump.control == control)
+            .map(|jump| &jump.focus)
+    }
+
     fn check_delay(&self) -> Option<Duration> {
         self.releases.settings.delay(
             Local::now().timestamp(),
@@ -139,7 +232,7 @@ impl Shell {
         Switch::new(id)
             .checked(self.releases.settings.automatic)
             .color(self.c.primary)
-            .accessibility_label(self.t("自动检查更新", "Check for updates automatically"))
+            .accessibility_label(AboutControl::Automatic.label(self.en()))
             .on_change(cx.listener(|s, automatic: &bool, _, cx| {
                 let mut next = s.releases.settings.clone();
                 next.automatic = *automatic;
@@ -305,7 +398,7 @@ impl Shell {
         } else if state.failure.is_some() {
             self.t("重试", "Retry")
         } else {
-            self.t("检查更新", "Check for updates")
+            AboutControl::Check.label(self.en())
         };
         let check = self
             .button(
@@ -323,6 +416,10 @@ impl Shell {
             .w(px(if self.en() { 144. } else { 96. }))
             .aria_label(action)
             .focus_visible(move |v| v.border_color(c.text))
+            .when_some(self.about_target(AboutControl::Check), |v, focus| {
+                v.track_focus(&focus.clone().tab_stop(!checking))
+                    .focus(move |v| v.border_color(c.text))
+            })
             .when(checking, |v| v.opacity(0.58).cursor_default())
             .map(|button| read_button(button, checking));
         let summary = line()
@@ -413,7 +510,19 @@ impl Shell {
             .child(self.divider())
             .child(
                 line()
+                    .id("about-automatic")
                     .gap_2()
+                    // The switch keeps its own Tab stop. Landing on its label
+                    // must never change whether the app may check for updates.
+                    .when_some(self.about_target(AboutControl::Automatic), |row, focus| {
+                        row.role(Role::Group)
+                            .aria_label(AboutControl::Automatic.label(self.en()))
+                            .track_focus(focus)
+                            .rounded(px(design::RADIUS_CONTROL))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus(move |v| v.bg(c.tint).border_color(c.accent))
+                    })
                     .child(
                         line()
                             .size(px(24.))
@@ -426,7 +535,7 @@ impl Shell {
                             .flex_1()
                             .gap(px(2.))
                             .child(strong(
-                                self.t("自动检查更新", "Check for updates automatically"),
+                                AboutControl::Automatic.label(self.en()),
                                 14.,
                                 c.text,
                             ))
@@ -439,12 +548,13 @@ impl Shell {
     fn project_link(
         &self,
         id: &'static str,
-        label: &'static str,
+        control: AboutControl,
         glyph: I,
         url: String,
         cx: &Cx,
     ) -> impl IntoElement {
         let c = self.c;
+        let label = control.label(self.en());
         line()
             .id(id)
             .role(Role::Button)
@@ -462,6 +572,10 @@ impl Shell {
             .cursor_pointer()
             .hover(move |v| v.bg(c.hover))
             .focus_visible(move |v| v.bg(c.tint).border_color(c.accent))
+            .when_some(self.about_target(control), |v, focus| {
+                v.track_focus(focus)
+                    .focus(move |v| v.bg(c.tint).border_color(c.accent))
+            })
             .active(move |v| v.bg(c.highlight))
             .child(icon(glyph, 16., c.muted))
             .child(text(label, 13., c.text).whitespace_nowrap())
@@ -473,7 +587,7 @@ impl Shell {
 
     pub(in crate::ui) fn release_notes(&self) -> (String, Div) {
         let c = self.c;
-        let title = format!("{} · v{VERSION}", self.t("本版更新", "What's new"));
+        let title = format!("{} · v{VERSION}", AboutControl::Notes.label(self.en()));
         let mut body = stack().gap_2().pr_2();
         let mut lines = release_lines(self.en()).enumerate().peekable();
         while let Some((index, value)) = lines.next() {
@@ -516,7 +630,7 @@ impl Shell {
             Some(false) => self.t("普通权限", "Standard user"),
             None => self.t("权限未知", "Unknown privileges"),
         };
-        let notes = self.t("本版更新", "What's new");
+        let notes = AboutControl::Notes.label(self.en());
         let heading = line()
             .gap_3()
             .flex_shrink_0()
@@ -550,6 +664,10 @@ impl Shell {
                 .aria_label(notes)
                 .focusable()
                 .tab_stop(true)
+                .when_some(self.about_target(AboutControl::Notes), |v, focus| {
+                    v.track_focus(focus)
+                        .focus(move |v| v.border_color(c.accent))
+                })
                 .map(reveal_on_focus),
             );
         let guide = if self.en() {
@@ -561,21 +679,21 @@ impl Shell {
             .gap_2()
             .child(self.project_link(
                 "about-source",
-                self.t("项目主页", "Repository"),
+                AboutControl::Repository,
                 I::Boxes,
                 PROJECT.into(),
                 cx,
             ))
             .child(self.project_link(
                 "about-guide",
-                self.t("使用指南", "User guide"),
+                AboutControl::Guide,
                 I::ListChecks,
                 format!("{PROJECT}/blob/main/{guide}"),
                 cx,
             ))
             .child(self.project_link(
                 "about-issues",
-                self.t("问题反馈", "Feedback"),
+                AboutControl::Feedback,
                 I::CircleQuestionMark,
                 format!("{PROJECT}/issues"),
                 cx,
@@ -584,21 +702,21 @@ impl Shell {
             .gap_2()
             .child(self.project_link(
                 "about-history",
-                self.t("历史版本", "All releases"),
+                AboutControl::Releases,
                 I::FileClock,
                 format!("{PROJECT}/releases"),
                 cx,
             ))
             .child(self.project_link(
                 "about-license",
-                "AGPL-3.0-only",
+                AboutControl::License,
                 I::Shield,
                 format!("{PROJECT}/blob/main/LICENSE"),
                 cx,
             ))
             .child(self.project_link(
                 "about-libraries",
-                self.t("开源组件", "Components"),
+                AboutControl::Components,
                 I::Layers,
                 format!("{PROJECT}/blob/main/docs/development.md#工程与许可"),
                 cx,

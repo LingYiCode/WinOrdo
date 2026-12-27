@@ -10,7 +10,7 @@ mod controls;
 mod help;
 mod panels;
 mod schedule;
-pub(super) use about::ReleaseCheck;
+pub(super) use about::{AboutControl, ReleaseCheck};
 pub(super) use schedule::AutoRefresh;
 
 fn read_button(button: gpui::Stateful<Div>, disabled: bool) -> impl IntoElement {
@@ -156,6 +156,7 @@ pub(super) struct Panel {
     saved: Option<gpui::Task<()>>,
     refreshed: Option<gpui::Task<()>>,
     by_keyboard: bool,
+    about_jump: Option<about::AboutJump>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -168,6 +169,12 @@ enum PaneChange {
 }
 
 impl Panel {
+    pub(super) fn jumped_control_focused(&self, w: &Window) -> bool {
+        self.about_jump
+            .as_ref()
+            .is_some_and(|jump| jump.focus.is_focused(w))
+    }
+
     // Reveal a selection once, including after a resize. Subsequent redraws must
     // leave the wheel free to reach categories outside the current viewport.
     fn category_target(&mut self, viewport_height: Pixels) -> Option<usize> {
@@ -184,6 +191,7 @@ impl Panel {
 
     fn select_at(&mut self, target: Section, within: bool, keyboard: bool, now: Instant) {
         self.revealed_at_height = None;
+        self.about_jump = None;
         self.hover = None;
         self.refreshed = None;
         self.by_keyboard = keyboard;
@@ -217,6 +225,7 @@ impl Shell {
             self.visits.push(self.current_view(cx));
         } else {
             self.preferences.revealed_at_height = None;
+            self.preferences.about_jump = None;
             self.focus.focus(w, cx);
             cx.notify();
             return;
@@ -465,6 +474,33 @@ impl Shell {
             Section::Data => self.data_pane(cx),
             Section::About => self.about_pane(cx),
         };
+        let inset = if self.compact || self.short { 16. } else { 24. };
+        let frame = self
+            .panel()
+            .flex_row()
+            .w_full()
+            .flex_1()
+            .items_stretch()
+            .child(self.sidebar(w, cx));
+        if let Some(jump) = &self.preferences.about_jump {
+            // Enter and pointer navigation don't dispatch GPUI Kit's Tab reveal.
+            // Expose the actual groups directly to the one-shot scroll request.
+            return frame.child(
+                stack()
+                    .relative()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(
+                        inner
+                            .id("about-destination")
+                            .size_full()
+                            .p(px(inset))
+                            .overflow_y_scroll()
+                            .track_scroll(&jump.scroll),
+                    )
+                    .vertical_scrollbar(&jump.scroll),
+            );
+        }
         let head = line()
             .w_full()
             .gap_2()
@@ -487,7 +523,6 @@ impl Shell {
                     c.muted,
                 ))
             });
-        let inset = if self.compact || self.short { 16. } else { 24. };
         let panel = stack()
             .w_full()
             .flex_shrink_0()
@@ -523,13 +558,7 @@ impl Shell {
             .flex_1()
             .overflow_y_scrollbar()
             .child(body);
-        self.panel()
-            .flex_row()
-            .w_full()
-            .flex_1()
-            .items_stretch()
-            .child(self.sidebar(w, cx))
-            .child(stack().flex_1().overflow_hidden().child(scroll))
+        frame.child(stack().flex_1().overflow_hidden().child(scroll))
     }
 }
 

@@ -853,7 +853,10 @@ impl Shell {
             }
         } else if self.page == Page::Settings {
             // Holding Enter after a jump must not run the destination's action.
-            if e.is_held && key.key == "enter" && self.focus.is_focused(w) {
+            if e.is_held
+                && key.key == "enter"
+                && (self.focus.is_focused(w) || self.preferences.jumped_control_focused(w))
+            {
                 w.prevent_default();
                 cx.stop_propagation();
                 return;

@@ -2,7 +2,7 @@
 use super::*;
 use gpui::{Context, WeakEntity, WeakFocusHandle, uniform_list};
 use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar};
-use preferences::Section;
+use preferences::{AboutControl, Section};
 use winordo::interaction::{QuickSearch, Symptom, move_selection};
 
 use std::{ops::Range, sync::Arc};
@@ -11,7 +11,7 @@ const PAGE_COUNT: usize = NAV.len() + 4;
 
 // These are alternate names for the existing section destinations, never
 // commands. Keep both languages searchable without lengthening the summaries.
-const SETTING_CONTROLS: &[(Section, &str, &str)] = &[
+const APPEARANCE_CONTROLS: &[(Section, &str, &str)] = &[
     (Section::Appearance, "应用主题", "App theme"),
     (Section::Appearance, "跟随系统", "System"),
     (Section::Appearance, "浅色", "Light"),
@@ -27,20 +27,17 @@ const SETTING_CONTROLS: &[(Section, &str, &str)] = &[
     (Section::Appearance, "标准", "Standard"),
     (Section::Appearance, "大号", "Larger"),
     (Section::Appearance, "紧凑列表", "Compact rows"),
-    (Section::About, "本版更新", "What's new"),
-    (Section::About, "检查更新", "Check for updates"),
-    (
-        Section::About,
-        "自动检查更新",
-        "Check for updates automatically",
-    ),
-    (Section::About, "项目主页", "Repository"),
-    (Section::About, "使用指南", "User guide"),
-    (Section::About, "问题反馈", "Feedback"),
-    (Section::About, "历史版本", "All releases"),
-    (Section::About, "AGPL-3.0-only", "AGPL-3.0-only"),
-    (Section::About, "开源组件", "Components"),
 ];
+
+const CONTROL_COUNT: usize = APPEARANCE_CONTROLS.len() + AboutControl::ALL.len();
+
+fn setting_control(index: usize) -> (Section, &'static str, &'static str) {
+    if let Some(&entry) = APPEARANCE_CONTROLS.get(index) {
+        return entry;
+    }
+    let item = AboutControl::ALL[index - APPEARANCE_CONTROLS.len()];
+    (Section::About, item.label(false), item.label(true))
+}
 
 gpui::actions!(quick_jump, [NextHit, PreviousHit]);
 
@@ -177,21 +174,19 @@ impl Catalog {
     fn matches(&self, query: &str, en: bool, search: &mut QuickSearch, limit: usize) -> Vec<Hit> {
         // A single ASCII letter is too broad. A single CJK character can
         // already distinguish a control, for example “紫”.
-        let controls = if query.len() < 2 {
-            &[]
-        } else {
-            SETTING_CONTROLS
-        };
+        let controls = if query.len() < 2 { 0 } else { CONTROL_COUNT };
         let labels = self.0.iter().map(|e| e.labels(en));
-        let aliases = controls.iter().map(|&(_, zh, english)| (zh, english));
+        let aliases = (0..controls)
+            .map(setting_control)
+            .map(|(_, zh, english)| (zh, english));
         // Reserve enough ranks for duplicates, but only highlight the visible
         // results. The inventory is searched once, regardless of its size.
-        let ranked = search.rank(labels.chain(aliases), query, limit + controls.len());
+        let ranked = search.rank(labels.chain(aliases), query, limit + controls);
         let mut seen = [false; Section::ALL.len()];
         ranked
             .into_iter()
             .filter_map(|rank| {
-                let control = rank.checked_sub(self.0.len()).map(|i| controls[i]);
+                let control = rank.checked_sub(self.0.len()).map(setting_control);
                 let index = control.map_or(rank, |(section, _, _)| PAGE_COUNT + section as usize);
                 let entry = &self.0[index];
                 if let Entry::Setting(section) = entry
@@ -543,6 +538,11 @@ impl Palette {
                     shell.lookup_program(&query, w, cx);
                 }
                 Some(Entry::Page(p)) => shell.switch_page(*p, w, cx),
+                Some(Entry::Setting(Section::About))
+                    if let Some(target) = AboutControl::exact(&query) =>
+                {
+                    shell.jump_to_about(target, w, cx);
+                }
                 Some(Entry::Setting(section)) => shell.open_setting(*section, w, cx),
                 Some(Entry::Service { name, .. }) => {
                     shell.jump(Target::Service(name.clone()), w, cx)
@@ -954,7 +954,7 @@ mod tests {
     fn bilingual_control_names_highlight_one_section_without_creating_actions() {
         let catalog = Catalog::default();
         let mut search = QuickSearch::default();
-        for &(section, zh, english) in SETTING_CONTROLS {
+        for (section, zh, english) in (0..CONTROL_COUNT).map(setting_control) {
             for name in [zh, english] {
                 for en in [false, true] {
                     let hits = catalog.matches(name, en, &mut search, 48);
@@ -969,6 +969,26 @@ mod tests {
                     assert_eq!(hits.iter().filter(|h| h.index == first.index).count(), 1);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_complete_about_labels_focus_a_control_in_either_language() {
+        for item in AboutControl::ALL {
+            assert_eq!(AboutControl::exact(item.label(false)), Some(item));
+            let query = format!(" {} ", item.label(true).to_ascii_uppercase());
+            assert_eq!(AboutControl::exact(&query), Some(item));
+        }
+        for query in [
+            "",
+            "关于",
+            "About",
+            "开组",
+            "updates",
+            "检查",
+            "Compact rows",
+        ] {
+            assert_eq!(AboutControl::exact(query), None);
         }
     }
 
