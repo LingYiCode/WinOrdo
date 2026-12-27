@@ -157,6 +157,7 @@ pub(super) struct Panel {
     refreshed: Option<gpui::Task<()>>,
     by_keyboard: bool,
     about_jump: Option<about::AboutJump>,
+    pub(super) notes_focus: std::cell::OnceCell<FocusHandle>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -772,6 +772,20 @@ impl Shell {
             cx.notify();
             return;
         }
+        // A held dismiss key must not leave the restored notes button or reopen it.
+        if e.is_held
+            && self.dialog.is_none()
+            && matches!(key.key.as_str(), "escape" | "enter" | "space")
+            && self
+                .preferences
+                .notes_focus
+                .get()
+                .is_some_and(|h| h.is_focused(w))
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if key.key == "escape" && self.hosts.drag.take().is_some() {
             cx.notify();
         } else if key.key == "escape" {

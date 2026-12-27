@@ -142,6 +142,12 @@ fn release_heading(index: usize, title: &'static str, color: Hsla) -> gpui::Stat
 }
 
 impl Shell {
+    fn notes_focus(&self, cx: &Cx) -> &FocusHandle {
+        self.preferences
+            .notes_focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+    }
+
     pub(in crate::ui) fn jump_to_about(
         &mut self,
         control: AboutControl,
@@ -151,9 +157,12 @@ impl Shell {
         self.open_setting(Section::About, w, cx);
         let scroll = ScrollHandle::new();
         scroll.scroll_to_item(control.group());
-        let focus = cx
-            .focus_handle()
-            .tab_stop(control != AboutControl::Automatic);
+        let focus = if control == AboutControl::Notes {
+            self.notes_focus(cx).clone()
+        } else {
+            cx.focus_handle()
+                .tab_stop(control != AboutControl::Automatic)
+        };
         focus.focus(w, cx);
         self.preferences.about_jump = Some(AboutJump {
             control,
@@ -662,11 +671,9 @@ impl Shell {
                 )
                 .role(Role::Button)
                 .aria_label(notes)
-                .focusable()
-                .tab_stop(true)
-                .when_some(self.about_target(AboutControl::Notes), |v, focus| {
-                    v.track_focus(focus)
-                        .focus(move |v| v.border_color(c.accent))
+                .track_focus(self.notes_focus(cx))
+                .when(self.about_target(AboutControl::Notes).is_some(), |v| {
+                    v.focus(move |v| v.border_color(c.accent))
                 })
                 .map(reveal_on_focus),
             );

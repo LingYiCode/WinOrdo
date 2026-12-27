@@ -560,13 +560,31 @@ public static class WinOrdoSearchTest {
         Key(child,36); // Home
         if (title()!=heading || paragraph()!=first) throw new Exception("Home did not restore the opening paragraph.");
         Key(child,27);
+        focus(692,169,64,"release notes after Escape");
+        // A held Escape must not drop focus onto About's network action.
+        Send(child,0x100,27,0x40000001);
+        Send(child,0x101,27,1);
+        Thread.Sleep(320);
+        focus(692,169,64,"release notes after held Escape");
+        Key(child,13); // Only the verified local notes button may be activated.
+        if (title()!=heading || paragraph()!=first) throw new Exception("Enter did not reopen the local release notes.");
+        Key(child,27);
+        focus(692,169,64,"release notes after reopening");
 
-        Key(child,35); // Return focus to the settings root.
-        Tabs(child,19); // Automatic checks switch. Only Tab through links, never open them.
+        Tabs(child,2); // Automatic checks switch. Only Tab through links, never open them.
         for (int link=0; link<6; link++) {
             Key(child,9);
             focus(252+182*(link%3),317,130,"project link " + (link+1));
         }
+        // Open Quick jump via its button and select only the navigator row.
+        Click(child,(int)(599*dpi),(int)(25*dpi));
+        foreach (char c in "Components") Send(child,0x102,c,1);
+        Thread.Sleep(430);
+        if (Region(child,350,134,36,12,true)!=0 || Region(child,350,179,36,12,true)!=1)
+            throw new Exception("Expected the first Quick jump row.");
+        Click(child,(int)(350*dpi),(int)(141*dpi));
+        focus(616,317,130,"Components after Quick jump");
+
         Key(child,112); // F1
         CheckStep(child,1);
         Tabs(child,7);

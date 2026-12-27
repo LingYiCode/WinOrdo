@@ -388,6 +388,13 @@ impl Shell {
                 editor: Some(editor),
                 ..
             }) => self.dialog = Some(Dialog::Edit(editor)),
+            Some(Dialog::ReleaseNotes) => self
+                .preferences
+                .notes_focus
+                .get()
+                .filter(|focus| focus.is_rendered(w) && self.focus.contains(focus, w))
+                .unwrap_or(&self.focus)
+                .focus(w, cx),
             Some(Dialog::Edit(editor)) => {
                 let opener = editor
                     .return_focus
