@@ -520,9 +520,10 @@ impl Desktop {
             return;
         }
         match key.key.as_str() {
-            "f" if key.modifiers.control => {
-                self.search.update(cx, |input, cx| input.focus(window, cx))
-            }
+            "f" if key.modifiers.control => self.search.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            }),
             "q" if key.modifiers.control && !self.busy => window.remove_window(),
             "f5" if !self.loading && !self.busy => {
                 self.feedback = None;

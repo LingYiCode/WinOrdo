@@ -107,6 +107,18 @@ sleep 0.4
 # "d serv" matches Second service. "dserv" would match nothing if Space was swallowed.
 xdotool type --delay 30 serv
 wait_for_call '--system show beta.service' 2
+# Ctrl+F while editing selects the old text without changing the results.
+before_find=$(wc -l < "$WINORDO_TEST_LOG")
+xdotool key ctrl+f
+sleep 0.4
+[[ $(wc -l < "$WINORDO_TEST_LOG") == "$before_find" ]]
+xdotool type --delay 30 demo
+wait_for_call '--system show demo.timer' 2
+# The prompt must keep Ctrl+F and typing out of search. Escape dismisses only the prompt.
+before_prompt=$(wc -l < "$WINORDO_TEST_LOG")
+xdotool key --delay 100 Tab Return ctrl+f b e t a Escape
+sleep 0.4
+[[ $(wc -l < "$WINORDO_TEST_LOG") == "$before_prompt" ]]
 xdotool key Escape
 wait_for_call '--system show alpha.service' 2
 # Enter defaults to cancellation. Explicitly move to the action before confirming.
@@ -133,7 +145,7 @@ wait_for_call '--system show alpha.service' 4
 
 # Timers → failed timers (empty) → all failures. Scope keeps these filters.
 click_at 204 121
-wait_for_call '--system show demo.timer' 2
+wait_for_call '--system show demo.timer' 3
 click_at 312 121
 click_at 42 121
 wait_for_call '--system show beta.service' 3
@@ -156,7 +168,7 @@ sleep 0.4
 grep -qx 'theme = "light"' "$XDG_CONFIG_HOME/winordo/config.toml"
 grep -qx 'language = "en"' "$XDG_CONFIG_HOME/winordo/config.toml"
 xdotool key --delay 100 Tab Return
-wait_for_call '--system show demo.timer' 2
+wait_for_call '--system show demo.timer' 4
 xdotool key --delay 100 Tab space
 wait_for_call '--user show demo.timer' 2
 xdotool key --delay 100 Tab Return
