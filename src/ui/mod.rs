@@ -297,6 +297,7 @@ struct Shell {
     focus: FocusHandle,
     dialog_focus: FocusHandle,
     notice_focus: FocusHandle,
+    warnings_focus: FocusHandle,
     search: Entity<InputState>,
     visible: bool,
     loading: bool,
@@ -451,6 +452,7 @@ impl Shell {
             focus,
             dialog_focus: cx.focus_handle(),
             notice_focus: cx.focus_handle(),
+            warnings_focus: cx.focus_handle().tab_stop(true),
             search,
             visible: true,
             loading: false,
@@ -772,15 +774,16 @@ impl Shell {
             cx.notify();
             return;
         }
-        // A held dismiss key must not leave the restored notes button or reopen it.
+        // A held dismiss key must not leave the restored button or reopen its dialog.
         if e.is_held
             && self.dialog.is_none()
             && matches!(key.key.as_str(), "escape" | "enter" | "space")
-            && self
-                .preferences
-                .notes_focus
-                .get()
-                .is_some_and(|h| h.is_focused(w))
+            && (self.warnings_focus.is_focused(w)
+                || self
+                    .preferences
+                    .notes_focus
+                    .get()
+                    .is_some_and(|h| h.is_focused(w)))
         {
             w.prevent_default();
             cx.stop_propagation();
@@ -956,39 +959,71 @@ impl Shell {
             .when(self.trace.active(), |s| {
                 s.child(self.trace_status(cx).flex_shrink_0())
             })
-            .when(!self.data.warnings.is_empty(), |s| {
-                s.child(self.button(
-                    "warnings",
-                    format!(
-                        "{} {}",
-                        self.data.warnings.len(),
-                        self.t(
-                            "项数据受限",
-                            if self.data.warnings.len() == 1 {
-                                "data limitation"
-                            } else {
-                                "data limitations"
-                            }
-                        )
-                    ),
-                    Some(I::CircleAlert),
-                    Tone::Quiet,
-                    cx,
-                    |s, _, _| {
-                        s.dialog = Some(Dialog::Info(
-                            s.t("数据来源与限制", "Data sources and limitations").into(),
-                            s.data
-                                .warnings
-                                .iter()
-                                .map(|m| s.data_warning(m))
-                                .collect::<Vec<_>>()
-                                .join("\n\n"),
-                        ))
-                    },
-                ))
-            })
+            .when_some(
+                limitations_entry(self.data.warnings.len(), self.en(), c),
+                |bar, entry| {
+                    bar.child(
+                        entry
+                            .track_focus(&self.warnings_focus)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.dialog = Some(Dialog::DataLimitations(
+                                    s.data
+                                        .warnings
+                                        .iter()
+                                        .map(|m| s.data_warning(m))
+                                        .collect::<Vec<_>>()
+                                        .join("\n\n"),
+                                ));
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .child(self.version_button(cx))
     }
+}
+
+fn footer_entry(id: &'static str, c: Colors) -> gpui::Stateful<Div> {
+    line()
+        .id(id)
+        .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .h(px(design::FOOTER_HEIGHT - 5.))
+        .max_w(px(160.))
+        .flex_shrink_0()
+        .px_2()
+        .gap(px(5.))
+        .rounded(px(design::RADIUS_CONTROL))
+        .border_1()
+        .border_color(c.line)
+        .bg(c.surface)
+        .focus_visible(move |v| v.border_color(c.accent))
+        .hover(move |v| v.bg(c.hover))
+        .active(|v| v.opacity(0.75))
+}
+
+fn limitations_entry(count: usize, en: bool, c: Colors) -> Option<gpui::Stateful<Div>> {
+    let label = match (count, en) {
+        (0, _) => return None,
+        (_, false) => "项数据受限",
+        (1, true) => "data limitation",
+        (_, true) => "data limitations",
+    };
+    let caption: gpui::SharedString = format!("{count} {label}").into();
+    Some(
+        footer_entry("warnings", c)
+            .aria_label(caption.clone())
+            .aria_description(if en {
+                "Show data sources and limitations"
+            } else {
+                "查看数据来源与限制"
+            })
+            .child(icon(I::CircleAlert, 15., c.warn))
+            .child(text(caption, design::CAPTION, c.muted).min_w_0().truncate()),
+    )
 }
 
 impl Render for Shell {
@@ -1006,11 +1041,12 @@ impl Render for Shell {
         );
         self.advance_guide(window, cx);
         let modal = self.modal_open();
-        // An acknowledgement can expire while its details or close button has focus.
+        // A timeout or a fresh inventory can remove the focused footer control.
         if !modal
-            && self.notice.is_none()
-            && self.acknowledgement.is_none()
-            && self.notice_focus.contains_focused(window, cx)
+            && ((self.notice.is_none()
+                && self.acknowledgement.is_none()
+                && self.notice_focus.contains_focused(window, cx))
+                || (self.data.warnings.is_empty() && self.warnings_focus.is_focused(window)))
         {
             self.focus.focus(window, cx);
         }
@@ -1102,6 +1138,26 @@ impl Render for Shell {
 #[cfg(test)]
 mod header_tests {
     use super::*;
+
+    #[test]
+    fn footer_only_offers_details_for_reported_limitations() {
+        use gpui::{Element, accesskit::Node};
+
+        let c = design::palette(false, Accent::Azure);
+        assert!(limitations_entry(0, false, c).is_none());
+        for (count, en, label) in [
+            (1, false, "1 项数据受限"),
+            (1, true, "1 data limitation"),
+            (2, true, "2 data limitations"),
+        ] {
+            let entry = limitations_entry(count, en, c).unwrap();
+            let mut node = Node::new(entry.a11y_role().unwrap());
+            entry.write_a11y_info(&mut node);
+            assert_eq!(node.role(), gpui::Role::Button);
+            assert_eq!(node.label(), Some(label));
+            assert!(node.description().is_some());
+        }
+    }
 
     #[test]
     fn padding_keeps_the_search_choice_until_the_next_word() {

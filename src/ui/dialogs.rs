@@ -13,6 +13,7 @@ use winordo::{
 
 pub(super) enum Dialog {
     Info(String, String),
+    DataLimitations(String),
     ReleaseNotes,
     CheckingCpu {
         seconds: u8,
@@ -40,6 +41,7 @@ impl Dialog {
     fn reading_id(&self) -> Option<&'static str> {
         match self {
             Self::Info(..) => Some("info-scroll"),
+            Self::DataLimitations(_) => Some("data-limitations-scroll"),
             Self::ReleaseNotes => Some("release-notes-scroll"),
             Self::Event(..) => Some("event-scroll"),
             Self::CpuRanking(_) => Some("ranking-scroll"),
@@ -388,6 +390,13 @@ impl Shell {
                 editor: Some(editor),
                 ..
             }) => self.dialog = Some(Dialog::Edit(editor)),
+            Some(Dialog::DataLimitations(_))
+                if !self.data.warnings.is_empty()
+                    && self.warnings_focus.is_rendered(w)
+                    && self.focus.contains(&self.warnings_focus, w) =>
+            {
+                self.warnings_focus.focus(w, cx)
+            }
             Some(Dialog::ReleaseNotes) => self
                 .preferences
                 .notes_focus
@@ -931,6 +940,10 @@ impl Shell {
                 text(self.t("请稍候", "Please wait"), 14., c.muted),
             ),
             Dialog::ReleaseNotes => self.release_notes(),
+            Dialog::DataLimitations(message) => (
+                self.t("数据来源与限制", "Data sources and limitations").into(),
+                text(message.clone(), 14., c.text),
+            ),
             Dialog::Info(title, message) => (title.clone(), text(message.clone(), 14., c.text)),
             Dialog::Event(event) => {
                 if let Some((t, _)) = &event.current {
@@ -1040,7 +1053,11 @@ impl Shell {
         if !self.busy {
             let cancel = if matches!(
                 dialog,
-                Dialog::Info(..) | Dialog::ReleaseNotes | Dialog::Event(..) | Dialog::CpuRanking(_)
+                Dialog::Info(..)
+                    | Dialog::DataLimitations(_)
+                    | Dialog::ReleaseNotes
+                    | Dialog::Event(..)
+                    | Dialog::CpuRanking(_)
             ) {
                 self.t("关闭", "Close")
             } else if matches!(
@@ -1064,7 +1081,10 @@ impl Shell {
             // In a review, keep Back/Cancel away from the operation itself.
             buttons = if matches!(
                 dialog,
-                Dialog::Info(..) | Dialog::ReleaseNotes | Dialog::CheckingCpu { .. }
+                Dialog::Info(..)
+                    | Dialog::DataLimitations(_)
+                    | Dialog::ReleaseNotes
+                    | Dialog::CheckingCpu { .. }
             ) || matches!(dialog, Dialog::Event(event) if event.current.is_none())
             {
                 buttons.child(cancel_button)
@@ -1088,7 +1108,7 @@ impl Shell {
             }
             Dialog::Import(..) => (I::Archive, c.violet, None),
             Dialog::Working | Dialog::Applying { .. } => (I::Clock, c.accent, None),
-            Dialog::Info(..) => (I::Info, c.accent, None),
+            Dialog::Info(..) | Dialog::DataLimitations(_) => (I::Info, c.accent, None),
             Dialog::ReleaseNotes => (I::FileClock, c.accent, None),
         };
         let heading = line()
@@ -1321,6 +1341,9 @@ mod tests {
             editor: None,
         };
         let message = Dialog::Info(String::new(), String::new());
+        let limitations = Dialog::DataLimitations(String::new()).reading_id();
+        assert!(limitations.is_some());
+        assert_ne!(limitations, message.reading_id());
         let notes = Dialog::ReleaseNotes.reading_id();
         assert!(notes.is_some());
         assert_ne!(notes, message.reading_id());

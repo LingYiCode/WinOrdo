@@ -112,34 +112,17 @@ fn version_entry(state: &Updates, en: bool, c: Colors) -> gpui::Stateful<Div> {
     } else {
         c.muted
     };
-    line()
-        .id("footer-version")
-        .role(Role::Button)
+    footer_entry("footer-version", c)
         .aria_label(current)
         .aria_keyshortcuts("Ctrl+9")
         .when_some(available_label(state, en), |v, label| {
             v.aria_description(label)
         })
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .h(px(design::FOOTER_HEIGHT - 5.))
-        .max_w(px(160.))
-        .flex_shrink_0()
-        .px_2()
-        .gap(px(5.))
-        .rounded(px(design::RADIUS_CONTROL))
-        .border_1()
-        .border_color(c.line)
-        .bg(c.surface)
-        .focus_visible(move |v| v.border_color(c.accent))
         .when_else(
             available.is_some(),
             |v| v.bg(c.tint).child(icon(I::ArrowDownToLine, 15., color)),
             |v| v.child(Section::About.icon(false, 15., color)),
         )
-        .hover(move |v| v.bg(c.hover))
-        .active(|v| v.opacity(0.75))
         .child(text(caption, design::CAPTION, color).min_w_0().truncate())
 }
 
