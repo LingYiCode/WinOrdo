@@ -54,6 +54,21 @@ fn rate_label(rate: f32) -> String {
     }
 }
 
+// Keep all four totals and the time axis above the fold. Take space from
+// the three-line tiles first, then from the chart only on the shortest screens.
+fn dashboard_compression(height: f32) -> (f32, f32) {
+    let spacing = design::page_spacing(true, true);
+    let bars = design::TITLE_BAR_HEIGHT + design::NAV_HEIGHT + design::FOOTER_HEIGHT;
+    let header = spacing.top + design::CONTROL_HEIGHT + spacing.gap;
+    let available = height - bars - header - design::PAGE_PADDING_BOTTOM - 2.; // Pixel rounding.
+    // Tiles and gap shrink from 91 + 8 to 66 + 6. The chart keeps at least 103 px.
+    let deficit = 91. + 8. + 127. - available;
+    (
+        (deficit / 27.).clamp(0., 1.),
+        ((deficit - 27.) / 24.).clamp(0., 1.),
+    )
+}
+
 struct Tile {
     title: &'static str,
     count: usize,
@@ -141,7 +156,14 @@ impl Shell {
         ]
     }
 
-    fn tile(&self, i: usize, tile: Tile, window: &mut Window, cx: &mut Cx) -> Stateful<Div> {
+    fn tile(
+        &self,
+        i: usize,
+        tile: Tile,
+        compression: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
         let c = self.c;
         let total = if self.data.collected_at == 0 {
             "—".into()
@@ -192,6 +214,11 @@ impl Shell {
         } else {
             c.text
         };
+        let (stat, padding) = if self.short {
+            (26. - 6. * compression, 4. - 2. * compression)
+        } else {
+            (design::STAT, 9.)
+        };
         stack()
             .id(("stat", i))
             .role(gpui::Role::Button)
@@ -207,7 +234,7 @@ impl Shell {
             .focus_visible(move |v| v.border_color(c.accent))
             .flex_1()
             .px(px(if self.compact { 10. } else { 15. }))
-            .py(px(if self.short { 4. } else { 9. }))
+            .py(px(padding))
             .gap(px(if self.short { 0. } else { 2. }))
             .bg(c.surface.blend(c.hover.alpha(hover)))
             .cursor_pointer()
@@ -224,7 +251,12 @@ impl Shell {
                 line()
                     .gap(px(7.))
                     .child(icon(tile.icon, 16., tile.color))
-                    .child(strong(tile.title, 13., c.text).flex_1().truncate())
+                    .child(
+                        strong(tile.title, 13., c.text)
+                            .line_height(px(13. + design::LEADING - 4. * compression))
+                            .flex_1()
+                            .truncate(),
+                    )
                     .child(icon(
                         I::ArrowUpRight,
                         14.,
@@ -235,7 +267,8 @@ impl Shell {
                 line()
                     .gap_2()
                     .child(
-                        strong(total, if self.short { 26. } else { design::STAT }, ink)
+                        strong(total, stat, ink)
+                            .line_height(px(stat + design::LEADING - 5. * compression))
                             .font_features(design::tabular())
                             .truncate(),
                     )
@@ -249,6 +282,7 @@ impl Shell {
             )
             .child(
                 text(tile.note, design::CAPTION, c.muted)
+                    .line_height(px(design::CAPTION + design::LEADING - 3. * compression))
                     .font_features(design::tabular())
                     .truncate(),
             )
@@ -445,7 +479,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn trend(&self, window: &mut Window, cx: &mut Cx) -> Div {
+    fn trend(&self, compression: f32, window: &mut Window, cx: &mut Cx) -> Div {
         let c = self.c;
         let metric = self.chart;
         let active = metric.is_event();
@@ -713,7 +747,7 @@ impl Shell {
                     },
                 )
                 .w(px(if self.en() { 338. } else { 286. }))
-                .h(px(35.))
+                .h(px(35. - 3. * compression))
                 .map(reveal_on_focus),
             );
         let plot = canvas(
@@ -884,12 +918,24 @@ impl Shell {
         } else {
             x_axis.children(axis.into_iter().map(tick))
         });
+        let (padding, height, gap) = if self.short {
+            (
+                5. - 2. * compression,
+                127. - 24. * compression,
+                4. - 2. * compression,
+            )
+        } else {
+            (12., 164., 11.)
+        };
+        let y_label = |value| {
+            text(value, 11., c.subtle).line_height(px(11. + design::LEADING - 5. * compression))
+        };
         self.panel()
             .px(px(18.))
-            .py(px(if self.short { 5. } else { 12. }))
+            .py(px(padding))
             .flex_1()
-            .min_h(px(if self.short { 127. } else { 164. }))
-            .gap(px(if self.short { 4. } else { 11. }))
+            .min_h(px(height))
+            .gap(px(gap))
             .child(top)
             .child(
                 line()
@@ -902,9 +948,9 @@ impl Shell {
                             .mb(px(21.))
                             .justify_between()
                             .items_end()
-                            .child(text(format!("{max:.0}"), 11., c.subtle))
-                            .child(text(format!("{}", (max + baseline) / 2.), 11., c.subtle))
-                            .child(text(format!("{baseline:.0}"), 11., c.subtle)),
+                            .child(y_label(format!("{max:.0}")))
+                            .child(y_label(format!("{}", (max + baseline) / 2.)))
+                            .child(y_label(format!("{baseline:.0}"))),
                     )
                     .child(motion::reveal(
                         ("chart-metric", metric as usize),
@@ -915,6 +961,7 @@ impl Shell {
     }
 
     pub(super) fn dashboard(&self, window: &mut Window, cx: &mut Cx) -> Div {
+        let (summary, chart) = dashboard_compression(window.viewport_size().height.into());
         let rule = || div().w(px(1.)).my_2().bg(self.c.line).flex_shrink_0();
         let mut tiles = self
             .panel()
@@ -922,21 +969,22 @@ impl Shell {
             .items_stretch()
             .w_full()
             .flex_shrink_0()
-            .p_1();
+            .p_1()
+            .when(summary > 0., |v| v.py(px(3.5 - 1.5 * summary)));
         for (i, tile) in self.tiles().into_iter().enumerate() {
             if i > 0 {
                 tiles = tiles.child(rule());
             }
-            tiles = tiles.child(self.tile(i, tile, window, cx).map(reveal_on_focus));
+            tiles = tiles.child(self.tile(i, tile, summary, window, cx).map(reveal_on_focus));
         }
         stack().flex_1().child(
             stack()
                 .id("dashboard")
                 .flex_1()
                 .overflow_y_scrollbar()
-                .gap(px(if self.short { 8. } else { 12. }))
+                .gap(px(if self.short { 8. - 2. * summary } else { 12. }))
                 .child(tiles)
-                .child(self.trend(window, cx))
+                .child(self.trend(chart, window, cx))
                 .child(
                     self.panel()
                         .flex_row()
@@ -1030,6 +1078,22 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_overviews_fit_the_summary_and_both_axes_before_recent_activity() {
+        for height in 370..=430 {
+            let (summary, chart) = dashboard_compression(height as f32);
+            let tiles_and_gap = 99. - 27. * summary;
+            let trend = 127. - 24. * chart;
+            // 193 px are occupied by window chrome, toolbar and page insets.
+            assert!(tiles_and_gap + trend <= height as f32 - 193., "{height}");
+            let plot = trend - (72. - 9. * chart); // Header, border, gaps and time labels.
+            assert!(plot >= 3. * (18. - 5. * chart), "{height}");
+            assert!(plot >= 40., "{height}");
+        }
+        assert_eq!(dashboard_compression(396.).1, 0.);
+        assert_eq!(dashboard_compression(590.), (0., 0.));
+    }
 
     #[test]
     fn zero_and_odd_activity_counts_have_whole_number_axis_labels() {
