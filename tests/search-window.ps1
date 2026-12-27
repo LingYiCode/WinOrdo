@@ -592,6 +592,9 @@ public static class WinOrdoSearchTest {
             Key(child,9);
             focus(252+182*(link%3),317,130,"project link " + (link+1));
         }
+        // The footer is reachable from Components. Tab only, without querying for updates.
+        Key(child,9);
+        focus(720,366,56,"About and version in the footer");
         // Open Quick jump via its button and select only the navigator row.
         Action<string> jump = query => {
             Click(child,(int)(599*dpi),(int)(25*dpi));

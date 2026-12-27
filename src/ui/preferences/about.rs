@@ -99,6 +99,50 @@ fn available_label(state: &Updates, en: bool) -> Option<String> {
     })
 }
 
+fn version_entry(state: &Updates, en: bool, c: Colors) -> gpui::Stateful<Div> {
+    let current: gpui::SharedString = format!("{} v{VERSION}", Section::About.label(en)).into();
+    let available = state.available();
+    let caption = match available {
+        Some(v) if en => format!("Update v{v}").into(),
+        Some(v) => format!("新版 v{v}").into(),
+        None => current.clone(),
+    };
+    let color = if available.is_some() {
+        c.accent
+    } else {
+        c.muted
+    };
+    line()
+        .id("footer-version")
+        .role(Role::Button)
+        .aria_label(current)
+        .aria_keyshortcuts("Ctrl+9")
+        .when_some(available_label(state, en), |v, label| {
+            v.aria_description(label)
+        })
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .h(px(design::FOOTER_HEIGHT - 5.))
+        .max_w(px(160.))
+        .flex_shrink_0()
+        .px_2()
+        .gap(px(5.))
+        .rounded(px(design::RADIUS_CONTROL))
+        .border_1()
+        .border_color(c.line)
+        .bg(c.surface)
+        .focus_visible(move |v| v.border_color(c.accent))
+        .when_else(
+            available.is_some(),
+            |v| v.bg(c.tint).child(icon(I::ArrowDownToLine, 15., color)),
+            |v| v.child(Section::About.icon(false, 15., color)),
+        )
+        .hover(move |v| v.bg(c.hover))
+        .active(|v| v.opacity(0.75))
+        .child(text(caption, design::CAPTION, color).min_w_0().truncate())
+}
+
 fn release_lines(en: bool) -> impl Iterator<Item = &'static str> {
     let notes = if en {
         "Compare total CPU usage with service CPU usage to find out what slowed down your PC.
@@ -326,35 +370,8 @@ impl Shell {
     }
 
     pub(in crate::ui) fn version_button(&self, cx: &Cx) -> impl IntoElement {
-        let c = self.c;
-        let available = self.releases.settings.available();
-        let color = if available.is_some() {
-            c.accent
-        } else {
-            c.muted
-        };
-        let caption = match available {
-            Some(v) if self.en() => format!("Update v{v}"),
-            Some(v) => format!("新版 v{v}"),
-            None => format!("WinOrdo  {VERSION}"),
-        };
         let tip = self.t("关于与更新", "About and updates");
-        line()
-            .id("footer-version")
-            .role(Role::Button)
-            .aria_label(tip)
-            .cursor_pointer()
-            .rounded(px(6.))
-            .px_2()
-            .gap_1()
-            .h(px(25.))
-            .flex_shrink_0()
-            .when(available.is_some(), |s| {
-                s.bg(c.tint).child(icon(I::ArrowDownToLine, 14., color))
-            })
-            .hover(move |s| s.bg(c.hover))
-            .active(|s| s.opacity(0.75))
-            .child(text(caption, 12., color))
+        version_entry(&self.releases.settings, self.en(), self.c)
             .tooltip(move |w, cx| {
                 Tooltip::new(tip)
                     .key_binding(Some(Kbd::label("Ctrl+9")))
@@ -761,6 +778,29 @@ mod tests {
         assert_eq!(node.role(), Role::Heading);
         assert_eq!(node.level(), Some(1));
         assert_eq!(node.label(), Some("搜索与界面"));
+    }
+
+    #[test]
+    fn footer_keeps_the_installed_version_and_shortcut_when_an_update_is_available() {
+        use gpui::{Element, accesskit::Node};
+
+        let mut state = Updates::default();
+        let mut newer = CURRENT.clone();
+        newer.patch += 1;
+        for available in [false, true] {
+            if available {
+                state.record(10, Ok(newer.clone()));
+            }
+            for (en, name) in [(false, "关于"), (true, "About")] {
+                let entry = version_entry(&state, en, design::palette(false, Accent::Azure));
+                let mut node = Node::new(entry.a11y_role().unwrap());
+                entry.write_a11y_info(&mut node);
+                assert_eq!(node.role(), Role::Button);
+                assert_eq!(node.label(), Some(format!("{name} v{VERSION}").as_str()));
+                assert_eq!(node.keyboard_shortcut(), Some("Ctrl+9"));
+                assert_eq!(node.description(), available_label(&state, en).as_deref());
+            }
+        }
     }
 
     #[test]
