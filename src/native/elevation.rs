@@ -120,13 +120,35 @@ pub enum Outcome {
 
 static LAST_REQUEST: Mutex<Option<Outcome>> = Mutex::new(None);
 
-fn no_arguments(mut args: impl Iterator<Item = OsString>) -> bool {
-    args.next().is_none()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Ordinary,
+    Requested(Option<Symptom>),
+    Other,
+}
+
+fn parse_launch(mut args: impl Iterator<Item = OsString>) -> Launch {
+    let Some(first) = args.next() else {
+        return Launch::Ordinary;
+    };
+    if first != MARKER {
+        return Launch::Other;
+    }
+    let Some(goal) = args.next() else {
+        return Launch::Requested(None);
+    };
+    if args.next().is_some() {
+        return Launch::Other;
+    }
+    GOALS
+        .into_iter()
+        .find_map(|(value, flag)| (goal == flag).then_some(Launch::Requested(Some(value))))
+        .unwrap_or(Launch::Other)
 }
 
 /// A file drop or marked launch can opt in for next time, but never relaunch.
 pub fn ordinary_launch() -> bool {
-    no_arguments(env::args_os().skip(1))
+    parse_launch(env::args_os().skip(1)) == Launch::Ordinary
 }
 
 fn eligibility(
@@ -134,7 +156,7 @@ fn eligibility(
     elevated: Option<bool>,
 ) -> Result<(), Outcome> {
     // Never retry a marked launch, elevate a file drop or affect --no-activate tests.
-    if !no_arguments(args) {
+    if parse_launch(args) != Launch::Ordinary {
         return Err(Outcome::Skipped);
     }
     match elevated {
@@ -151,22 +173,26 @@ pub fn should_request() -> bool {
         && preferred()
 }
 
-fn parse_goal(mut args: impl Iterator<Item = OsString>) -> Option<Symptom> {
-    if args.next()? != MARKER {
-        return None;
+fn verify_relaunch(
+    launch: Launch,
+    elevated: impl FnOnce() -> Option<bool>,
+) -> Result<Option<Symptom>, Outcome> {
+    let Launch::Requested(goal) = launch else {
+        return Ok(None);
+    };
+    match elevated() {
+        Some(true) => Ok(goal),
+        Some(false) => Err(Outcome::Failed),
+        None => Err(Outcome::UnknownElevation),
     }
-    let goal = args.next()?;
-    if args.next().is_some() {
-        return None;
-    }
-    GOALS
-        .into_iter()
-        .find_map(|(value, flag)| (goal == flag).then_some(value))
 }
 
-/// A hint for the guide only. The marker never grants or proves elevation.
-pub fn resumed_goal() -> Option<Symptom> {
-    parse_goal(env::args_os().skip(1))
+/// A new process alone does not prove elevation, even without a guide goal.
+pub fn resumed_goal() -> Result<Option<Symptom>, Outcome> {
+    verify_relaunch(
+        parse_launch(env::args_os().skip(1)),
+        super::updates::elevated,
+    )
 }
 
 /// Blocks until Windows answers. Call before GPUI starts or from a blocking
@@ -338,24 +364,42 @@ mod tests {
                 goal,
                 |args| {
                     assert_eq!(args, expected);
+                    let launch = parse_launch(args.split_whitespace().map(OsString::from));
+                    assert_eq!(launch, Launch::Requested(goal));
+                    assert_eq!(verify_relaunch(launch, || Some(true)), Ok(goal));
                     assert_eq!(
-                        parse_goal(args.split_whitespace().map(OsString::from)),
-                        goal
+                        verify_relaunch(launch, || Some(false)),
+                        Err(Outcome::Failed)
+                    );
+                    assert_eq!(
+                        verify_relaunch(launch, || None),
+                        Err(Outcome::UnknownElevation)
                     );
                     Outcome::Launched
                 },
             );
             assert_eq!(result, Outcome::Launched);
         }
+    }
+
+    #[test]
+    fn ordinary_and_unrecognized_arguments_never_imply_a_relaunch() {
+        let unexpected = || -> Option<bool> { panic!("unexpected privilege check") };
+        let ordinary = parse_launch(std::iter::empty());
+        assert_eq!(ordinary, Launch::Ordinary);
+        assert_eq!(verify_relaunch(ordinary, unexpected), Ok(None));
         for args in [
+            "--no-activate",
+            "--no-activate --uac-requested",
             "--goal=slow",
             "--uac-requested --goal=unknown",
             "--uac-requested --goal=slow --no-activate",
+            r"--uac-requested C:\Tool.exe",
+            r"--uac-requested --goal=impact C:\Tool.exe",
         ] {
-            assert_eq!(
-                parse_goal(args.split_whitespace().map(OsString::from)),
-                None
-            );
+            let launch = parse_launch(args.split_whitespace().map(OsString::from));
+            assert_eq!(launch, Launch::Other);
+            assert_eq!(verify_relaunch(launch, unexpected), Ok(None));
         }
     }
 

@@ -430,9 +430,10 @@ impl Shell {
             Appearance::default()
         });
         let prefs = prefs.unwrap_or_default();
-        // A marker alone cannot establish either Windows privileges or consent.
-        let goal =
-            native::elevation::resumed_goal().filter(|_| native::updates::elevated() == Some(true));
+        let (request, goal) = match native::elevation::resumed_goal() {
+            Ok(goal) => (request, goal),
+            Err(failure) => (failure, None),
+        };
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx));
@@ -549,7 +550,9 @@ impl Shell {
         this.poll(cx);
         if let Some(problem) = goal {
             this.investigate(problem, window, cx);
-        } else if let Some(path) = sources::startup_path(std::env::args_os().skip(1)) {
+        } else if request == Elevation::Skipped
+            && let Some(path) = sources::startup_path(std::env::args_os().skip(1))
+        {
             this.lookup_program(&path, window, cx);
         }
         this
