@@ -296,6 +296,12 @@ impl Shell {
             row.role(Role::Group)
                 .aria_label(control.label(self.en()))
                 .track_focus(focus)
+                .when(!matches!(control, SettingControl::About(_)), |row| {
+                    // Borrow the gap around the row, including the 1 px border.
+                    // Keep that space when Tab moves into a child control.
+                    let outset = if self.compact || self.short { 4. } else { 7. };
+                    row.w_auto().m(px(-outset)).p(px(outset - 1.))
+                })
                 .rounded(px(design::RADIUS_CONTROL))
                 .border_1()
                 .border_color(gpui::transparent_black())

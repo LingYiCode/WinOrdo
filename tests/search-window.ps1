@@ -592,9 +592,9 @@ public static class WinOrdoSearchTest {
         // Exact options reveal their whole group without applying the option.
         string data = System.IO.Path.Combine(child.StartInfo.WorkingDirectory,"winordo-data");
         jump("Dark");
-        focus(318,199,240,"App theme after Quick jump");
+        focus(318,195,240,"App theme after Quick jump");
         jump("Compact rows");
-        focus(318,304,240,"Compact rows after Quick jump");
+        focus(318,298,240,"Compact rows after Quick jump");
         ExpectFile(System.IO.Path.Combine(data,"config.toml"),"theme = \"light\"");
         ExpectFile(System.IO.Path.Combine(data,"interface.toml"),"dense_rows = false");
 
