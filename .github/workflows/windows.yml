@@ -126,6 +126,14 @@ jobs:
           if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath "$app\WinOrdo.exe")) { throw 'Uninstall failed.' }
           if ((Get-Content -LiteralPath $marker -Raw) -cne 'keep') { throw 'Uninstall changed user data.' }
 
+      - name: Verify per-user setup on a disposable Windows VM
+        if: >-
+          github.repository == 'LingYiCode/WinOrdo' &&
+          runner.environment == 'github-hosted' && runner.os == 'Windows' &&
+          (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag'))
+        timeout-minutes: 5
+        run: .\tests\installer-user.ps1
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
