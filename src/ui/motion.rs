@@ -1,14 +1,21 @@
 //! Transitions are keyed to navigation, never to sampling, scrolling or typing.
 pub(super) use super::feedback::{hover, reveal};
 use super::*;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Instant};
 pub(super) const PAGE_MS: u64 = design::PAGE_TIME;
+
+// Repeated switches replace the body immediately. The selection marker has
+// its own continuous position and can still travel to the latest target.
+pub(super) fn interrupted(previous: Option<Instant>, now: Instant, duration_ms: u64) -> bool {
+    previous.is_some_and(|last| now.duration_since(last) < Duration::from_millis(duration_ms))
+}
 
 #[derive(Default)]
 pub(super) struct Motion {
     page: Page,
     section: usize,
     pub(super) sequence: usize,
+    last_pointer: Option<Instant>,
     direction: f32,
     start: Marker,
     last: Rc<Cell<Marker>>,
@@ -41,12 +48,17 @@ impl Marker {
 
 impl Motion {
     pub(super) fn observe(&mut self, page: Page, section: usize, instant: bool) {
+        if self.page != page || self.section != section {
+            self.change_page(page, section, instant, Instant::now());
+        }
+    }
+
+    fn change_page(&mut self, page: Page, section: usize, instant: bool, now: Instant) {
         let prev = (self.page as usize, self.section);
         let next = (page as usize, section);
-        if prev == next {
-            return;
-        }
-        self.direction = if instant {
+        let previous = self.last_pointer;
+        self.last_pointer = (!instant).then_some(now);
+        self.direction = if instant || interrupted(previous, now, PAGE_MS) {
             0.
         } else if next > prev {
             1.
@@ -188,6 +200,34 @@ pub(super) fn apply(preference: Option<bool>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rapid_reversals_replace_the_body_but_keep_the_marker_in_motion() {
+        let mut motion = Motion::default();
+        let mut x = [0.; 10];
+        x[Page::Home as usize] = 50.;
+        x[Page::Tasks as usize] = 210.;
+        motion.tab_offsets.set(x);
+        let start = Instant::now();
+        motion.change_page(Page::Tasks, 0, false, start);
+        assert_eq!(motion.direction, 1.);
+        for (ms, page) in [(50, Page::Home), (125, Page::Tasks), (200, Page::Home)] {
+            let frame = motion.start.frame(0.5);
+            let center = x[motion.page as usize] + frame.offset;
+            motion.last.set(frame);
+            motion.change_page(page, 0, false, start + Duration::from_millis(ms));
+            assert_eq!(motion.page, page);
+            assert_eq!(motion.direction, 0.);
+            assert_eq!(x[page as usize] + motion.start.offset, center);
+            assert_eq!(motion.start.extra, frame.extra);
+        }
+        let last = start + Duration::from_millis(200);
+        motion.observe(Page::Home, 0, false);
+        assert_eq!(motion.last_pointer, Some(last));
+        motion.change_page(Page::Tasks, 0, false, last + Duration::from_millis(PAGE_MS));
+        assert_eq!(motion.direction, 1.);
+        assert_eq!(motion.sequence, 5);
+    }
 
     #[test]
     fn navigation_time_tracks_distance_in_both_directions_within_theme_limits() {

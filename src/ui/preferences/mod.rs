@@ -3,6 +3,7 @@ use super::*;
 use gpui::{Pixels, Role, ScrollHandle, relative};
 use gpui_kit::component::kbd::Kbd;
 use settings::REFRESH_INTERVALS;
+use std::time::Instant;
 
 mod about;
 mod controls;
@@ -149,6 +150,7 @@ pub(super) struct Panel {
     revealed_at_height: Option<Pixels>,
     hover: Option<Section>,
     sequence: usize,
+    last_pointer: Option<Instant>,
     change: PaneChange,
     demo: bool,
     saved: Option<gpui::Task<()>>,
@@ -161,6 +163,7 @@ enum PaneChange {
     #[default]
     Initial,
     Keyboard,
+    Rapid,
     Pointer(f32),
 }
 
@@ -176,14 +179,23 @@ impl Panel {
     }
 
     pub(super) fn select(&mut self, target: Section, within: bool, keyboard: bool) {
+        self.select_at(target, within, keyboard, Instant::now());
+    }
+
+    fn select_at(&mut self, target: Section, within: bool, keyboard: bool, now: Instant) {
         self.revealed_at_height = None;
         self.hover = None;
         self.refreshed = None;
         self.by_keyboard = keyboard;
+        if !within || keyboard {
+            self.last_pointer = None;
+        }
         self.change = if !within || target == self.active {
             PaneChange::Initial
         } else if keyboard {
             PaneChange::Keyboard
+        } else if motion::interrupted(self.last_pointer.replace(now), now, design::SETTINGS_TIME) {
+            PaneChange::Rapid
         } else {
             PaneChange::Pointer(if target as usize > self.active as usize {
                 1.
@@ -496,9 +508,9 @@ impl Shell {
                     },
                 )
                 .into_any_element(),
-            PaneChange::Keyboard => {
+            PaneChange::Keyboard | PaneChange::Rapid => {
                 #[cfg(feature = "frame-metrics")]
-                super::metrics::settings(id, 1., true);
+                super::metrics::settings(id, 1., self.preferences.change == PaneChange::Keyboard);
                 panel.into_any_element()
             }
             PaneChange::Initial => panel.into_any_element(),
@@ -557,12 +569,43 @@ mod tests {
         assert_eq!(panel.active.offset(-1), Section::Appearance);
         assert_eq!(Section::Data.offset(1), Section::About);
         assert_eq!(Section::About.offset(1), Section::About);
-        panel.select(Section::Refresh, true, false);
+        let start = Instant::now();
+        panel.select_at(Section::Refresh, true, false, start);
         assert_eq!(panel.change, PaneChange::Pointer(1.));
-        panel.select(Section::Motion, true, false);
+        panel.select_at(
+            Section::Motion,
+            true,
+            false,
+            start + Duration::from_millis(design::SETTINGS_TIME + 1),
+        );
         assert_eq!(panel.change, PaneChange::Pointer(-1.));
         panel.select(Section::Data, false, false);
         assert_eq!(panel.change, PaneChange::Initial);
+    }
+
+    #[test]
+    fn rapid_category_changes_stop_on_keyboard_navigation_or_reentry() {
+        let mut panel = Panel::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        panel.select_at(Section::Motion, true, false, start);
+        for (ms, section) in [
+            (50, Section::Appearance),
+            (125, Section::Motion),
+            (200, Section::About),
+        ] {
+            panel.select_at(section, true, false, at(ms));
+            assert_eq!(panel.active, section);
+            assert_eq!(panel.change, PaneChange::Rapid);
+        }
+        panel.select_at(Section::Data, true, true, at(210));
+        assert_eq!(panel.change, PaneChange::Keyboard);
+        panel.select_at(Section::Motion, true, false, at(220));
+        assert_eq!(panel.change, PaneChange::Pointer(-1.));
+        panel.select_at(Section::Motion, false, false, at(230));
+        assert_eq!(panel.change, PaneChange::Initial);
+        panel.select_at(Section::About, true, false, at(240));
+        assert_eq!(panel.change, PaneChange::Pointer(1.));
     }
 
     #[test]
