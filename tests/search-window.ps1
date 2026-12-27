@@ -12,7 +12,8 @@ param(
     [switch]$MeasureSettings,
     [switch]$ReducedMotion,
     [switch]$CheckShortcuts,
-    [switch]$CheckCompact
+    [switch]$CheckCompact,
+    [switch]$CheckPrivileges
 )
 $ErrorActionPreference = 'Stop'
 if ($MeasureInteractions -and ($MeasureNavigation -or $MeasureFrames -or $SkipGuide)) {
@@ -26,6 +27,9 @@ if ($CheckCpu -and ($CheckSettings -or $MeasureSettings -or $MeasureInteractions
 }
 if (($CheckShortcuts -or $CheckCompact) -and (($CheckShortcuts -and $CheckCompact) -or $CheckCpu -or $CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
     throw 'Run -CheckShortcuts and -CheckCompact separately from each other and the other window tests.'
+}
+if ($CheckPrivileges -and ($CheckShortcuts -or $CheckCompact -or $CheckCpu -or $CheckSettings -or $MeasureSettings -or $MeasureInteractions -or $MeasureNavigation -or $MeasureFrames -or $SkipGuide -or $ReducedMotion)) {
+    throw 'Run -CheckPrivileges separately from the other window tests.'
 }
 Add-Type -AssemblyName System.Drawing
 if (-not ("WinOrdoSearchTest" -as [type])) {
@@ -542,7 +546,7 @@ public static class WinOrdoSearchTest {
         };
         pageSettings("About",false);
         Key(child,38);
-        pageSettings("Local data",false);
+        pageSettings("Access & data",false);
         Key(child,38);
         pageSettings("Shortcuts",true);
         Key(child,36); // Home
@@ -865,7 +869,63 @@ public static class WinOrdoSearchTest {
         }
     }
 
-    public static void Settings(string path,int rounds,bool measure) {
+    // A marked launch can only save the next-start preference. Never run an
+    // unmarked process or send input outside our own background test window.
+    static void CheckPrivileges(Process child, Rect area, double dpi) {
+        var start = child.StartInfo;
+        string file = System.IO.Path.Combine(start.EnvironmentVariables["LOCALAPPDATA"],"WinOrdo","elevation.toml");
+        string data = System.IO.Path.Combine(start.WorkingDirectory,"winordo-data");
+        int x=(int)Math.Round(area.W/dpi/2)+311, y=(int)Math.Round(area.H/dpi/2)-110;
+        Action<int,int> click = (a,b) => Click(child,(int)(a*dpi),(int)(b*dpi));
+        Func<int,int,bool> on = (a,b) => Region(child,a-14,b-7,28,14,countBlue:true)>110*dpi*dpi;
+        Action unsaved = () => {
+            if (System.IO.File.Exists(file)) throw new Exception("Admin preference written before Finish.");
+        };
+        Action stage = () => {
+            CheckStep(child,1);
+            Key(child,39);
+            CheckStep(child,2);
+            Key(child,39);
+            CheckStep(child,3);
+            unsaved();
+            if (on(x,y)) throw new Exception("Admin startup must default to off.");
+            // Confirm the focus ring moved to this switch before pressing Space.
+            // The next control checks for updates and must stay off.
+            Tabs(child,2);
+            long before=Region(child,x-24,y-16,48,32);
+            Key(child,9);
+            if (before==Region(child,x-24,y-16,48,32)) throw new Exception("Admin switch did not receive Tab focus.");
+            Key(child,32);
+            if (!on(x,y)) throw new Exception("Space did not select admin startup.");
+            unsaved();
+        };
+        stage();
+        click(x,y-45); // Skip
+        ExpectFile(System.IO.Path.Combine(data,"interface.toml"),"guide_completed = true");
+        unsaved();
+        Key(child,112); // F1 must not restore a discarded choice.
+        stage();
+        Key(child,39); // Arrow navigation alone must not commit the switch.
+        CheckStep(child,3);
+        unsaved();
+        Key(child,13); // Explicitly finish with focus on the guide itself.
+        string consent=System.IO.File.ReadAllText(file);
+        if (!consent.Contains("request_uac_for") ||
+            !(consent.Contains("'"+start.FileName+"'") || consent.Contains("\""+start.FileName.Replace("\\","\\\\")+"\"")))
+            throw new Exception("Missing consent for the test executable.");
+        ExpectFile(System.IO.Path.Combine(data,"updates.toml"),"automatic = false");
+
+        click(840,74);
+        Key(child,35);
+        Key(child,38); // Access & data
+        int sx=(int)Math.Round(area.W/dpi)-51;
+        if (!on(sx,204)) throw new Exception("Saved choice missing from Access & data.");
+        click(sx,204);
+        if (on(sx,204)) throw new Exception("The admin startup switch stayed on.");
+        ExpectFile(file,"request_uac_for = []");
+    }
+
+    public static void Settings(string path,int rounds,bool measure,bool privileges) {
         var start = TestStart(path);
         if(measure) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
         using(var child=Process.Start(start)){
@@ -879,6 +939,10 @@ public static class WinOrdoSearchTest {
                 Rect area;
                 if(!GetClientRect(h,out area)||Math.Abs(area.W/dpi-880)>8||Math.Abs(area.H/dpi-590)>8)
                     throw new Exception("Requires a desktop with room for 880 by 590 logical pixels.");
+                if (privileges) {
+                    CheckPrivileges(child,area,dpi);
+                    return;
+                }
                 Click(child,(int)(840*dpi),(int)(74*dpi));
                 if(measure) {
                     for(int i=0;i<rounds;i++) {
@@ -1015,7 +1079,10 @@ try {
     $null = New-Item -ItemType Directory -Path $data
     Set-Content -LiteralPath (Join-Path $data 'updates.toml') -Encoding Ascii -Value 'automatic = false'
     Copy-Item -LiteralPath $app.FullName -Destination $file
-    if ($CheckCpu -or $CheckShortcuts -or $CheckCompact -or $CheckSettings -or $MeasureSettings) {
+    if ($CheckPrivileges) {
+        Set-Content -LiteralPath $prefs -Encoding Ascii -Value 'reduced_motion = true'
+        Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'language = "zh"')
+    } elseif ($CheckCpu -or $CheckShortcuts -or $CheckCompact -or $CheckSettings -or $MeasureSettings) {
         $value = ($ReducedMotion.IsPresent -or $CheckCompact).ToString().ToLowerInvariant()
         Set-Content -LiteralPath $prefs -Encoding Ascii -Value @('guide_completed = true', ("reduced_motion = " + $value))
         Set-Content -LiteralPath (Join-Path $data 'config.toml') -Encoding Ascii -Value @('theme = "light"', 'refresh_seconds = 0')
@@ -1045,8 +1112,8 @@ try {
         [WinOrdoSearchTest]::CheckShortcuts($file, $CheckCompact.IsPresent)
     } elseif ($CheckCpu) {
         $cpu = [WinOrdoSearchTest]::CheckCpu($file)
-    } elseif ($CheckSettings -or $MeasureSettings) {
-        [WinOrdoSearchTest]::Settings($file, $Rounds, $MeasureSettings.IsPresent)
+    } elseif ($CheckSettings -or $MeasureSettings -or $CheckPrivileges) {
+        [WinOrdoSearchTest]::Settings($file, $Rounds, $MeasureSettings.IsPresent, $CheckPrivileges.IsPresent)
     } elseif ($MeasureInteractions) {
         [WinOrdoSearchTest]::Interactions($file, $Rounds)
     } elseif ($MeasureNavigation) {
@@ -1066,6 +1133,8 @@ try {
         [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickSpace=$true; QuickEscape=$true; QuickFocus=$true; SamePageFilter=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
+    } elseif ($CheckPrivileges) {
+        [pscustomobject]@{ AdminDefaultOff=$true; SkipDiscarded=$true; ExplicitFinish=$true; AccessRevoked=$true }
     } elseif ($CheckSettings) {
         [pscustomobject]@{ Preview=$true; Keyboard=$true; FailedSave=$true; F5=$true; AutoRefresh=$true; Manual=$true; Replay=$true; Accent=$true; ListText=$true }
     } elseif ($MeasureFrames -or $MeasureNavigation -or $MeasureInteractions -or $MeasureSettings) {
