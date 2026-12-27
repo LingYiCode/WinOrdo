@@ -1,5 +1,6 @@
 //! Windows handles stay on their creating worker thread.
 pub mod application;
+pub mod elevation;
 pub mod events;
 pub mod files;
 pub mod flashes;
