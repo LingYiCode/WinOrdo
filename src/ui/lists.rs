@@ -2,7 +2,7 @@ mod anchor;
 mod match_hint;
 use super::*;
 pub(super) use anchor::ReadingPosition;
-use gpui::{AnyElement, Focusable, Stateful, uniform_list};
+use gpui::{AnyElement, Focusable, SharedString, Stateful, uniform_list};
 use gpui_kit::component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
@@ -55,6 +55,119 @@ fn event_identity<'a>(event: &'a Event, query: &str, en: bool) -> (Page, &'a str
         &label[..split]
     };
     (Page::Tasks, name, folder)
+}
+
+// Freeze the selected record and the current configuration together. An
+// inventory refresh must not change the evidence or redirect Show source.
+pub(super) struct EventDetails {
+    pub(super) title: SharedString,
+    pub(super) identifier: Option<SharedString>,
+    pub(super) kind: (&'static str, gpui::Hsla),
+    pub(super) time: SharedString,
+    pub(super) channel: &'static str,
+    pub(super) ids: Option<SharedString>,
+    pub(super) result: Option<SharedString>,
+    pub(super) fields: SharedString,
+    pub(super) instance: Option<SharedString>,
+    pub(super) steps: Option<SharedString>,
+    pub(super) current: Option<(Target, SharedString)>,
+}
+
+impl EventDetails {
+    fn capture(
+        data: &Inventory,
+        e: &Event,
+        en: bool,
+        kind: (&'static str, gpui::Hsla),
+        result: Option<String>,
+    ) -> Self {
+        let (page, title, alias) = event_identity(e, "", en);
+        let identifier = match page {
+            Page::Tasks if title != e.label => Some(e.label.clone().into()),
+            Page::Services if !alias.is_empty() => Some(alias.to_owned().into()),
+            _ => None,
+        };
+        let channel = if e.event_id == 0 {
+            if en {
+                "Last-run property · incomplete history"
+            } else {
+                "任务属性 · 上次运行时间，不代表完整历史"
+            }
+        } else if e.task_log {
+            "Microsoft-Windows-TaskScheduler/Operational"
+        } else {
+            "System · Service Control Manager"
+        };
+        let ids = (e.event_id != 0).then(|| {
+            let labels = if en {
+                ("Event ID", "Record ID")
+            } else {
+                ("事件 ID", "记录 ID")
+            };
+            format!(
+                "{}  {}    ·    {}  {}",
+                labels.0, e.event_id, labels.1, e.record_id
+            )
+            .into()
+        });
+        // Format all steps once as a single text block, even for a long run.
+        let linked = analysis::related_run(&data.events, e);
+        let steps = (linked.len() > 1).then(|| {
+            use std::fmt::Write;
+            let mut lines = String::new();
+            for step in linked {
+                let (zh, english) = analysis::event_titles(step);
+                if !lines.is_empty() {
+                    lines.push('\n');
+                }
+                write!(
+                    lines,
+                    "{}    {}  ·  ID {}   {}",
+                    timestamp(Some(step.at), "%H:%M:%S"),
+                    if en { english } else { zh },
+                    step.event_id,
+                    step.detail
+                )
+                .unwrap();
+            }
+            lines.into()
+        });
+        let current = e.target.as_ref().and_then(|target| match target {
+            Target::Service(name) => data
+                .services
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(name))
+                .map(|s| (Target::Service(s.name.clone()), s.command.clone().into())),
+            Target::Task(path) => data
+                .tasks
+                .iter()
+                .find(|t| t.path.eq_ignore_ascii_case(path))
+                .map(|t| {
+                    (
+                        Target::Task(t.path.clone()),
+                        t.actions
+                            .iter()
+                            .map(|a| format!("{}   {}  {}", a.kind, a.path, a.args))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                            .into(),
+                    )
+                }),
+        });
+        Self {
+            title: title.to_owned().into(),
+            identifier,
+            kind,
+            time: timestamp(Some(e.at), "%Y-%m-%d %H:%M:%S").into(),
+            channel,
+            ids,
+            result: result.map(Into::into),
+            fields: e.detail.clone().into(),
+            instance: e.instance.clone().map(Into::into),
+            steps,
+            current,
+        }
+    }
 }
 
 fn event_path_tooltip(path: gpui::SharedString) -> Tooltip {
@@ -1137,98 +1250,14 @@ impl Shell {
         let Some(e) = self.data.events.get(i) else {
             return;
         };
-        let source = if e.event_id == 0 {
-            self.t(
-                "任务属性 · 上次运行时间，不代表完整历史",
-                "Last-run property · incomplete history",
-            )
-        } else if e.task_log {
-            "Microsoft-Windows-TaskScheduler/Operational"
-        } else {
-            "System · Service Control Manager"
-        };
-        let ids = if e.event_id != 0 {
-            format!(
-                "\nEvent ID  {}    ·    Record ID  {}",
-                e.event_id, e.record_id
-            )
-        } else {
-            String::new()
-        };
-        let code = e
-            .code
-            .map(|v| format!("\n{}", self.result_text(v)))
-            .unwrap_or_default();
-        let mut detail = format!(
-            "{}\n{}    {}\n{source}{ids}{code}\n{}",
-            e.label,
-            timestamp(Some(e.at), "%Y-%m-%d %H:%M:%S"),
-            self.event_label(e).0,
-            e.detail
+        let snapshot = EventDetails::capture(
+            &self.data,
+            e,
+            self.en(),
+            self.event_label(e),
+            e.code.map(|code| self.result_text(code)),
         );
-        if let Some(id) = &e.instance {
-            detail.push_str(&format!("\n{}  {id}", self.t("执行实例", "Run instance")));
-        }
-        let linked = analysis::related_run(&self.data.events, e);
-        if linked.len() > 1 {
-            detail.push_str(&format!(
-                "\n\n{}",
-                self.t("同一任务实例的事件", "Events from this task instance")
-            ));
-            for step in linked {
-                detail.push_str(&format!(
-                    "\n{}    {}  ·  ID {}   {}",
-                    timestamp(Some(step.at), "%H:%M:%S"),
-                    self.event_label(step).0,
-                    step.event_id,
-                    step.detail
-                ));
-            }
-        }
-        let current = e.target.as_ref().and_then(|target| match target {
-            Target::Service(name) => self
-                .data
-                .services
-                .iter()
-                .find(|s| s.name.eq_ignore_ascii_case(name))
-                .map(|s| (Target::Service(s.name.clone()), s.command.clone())),
-            Target::Task(path) => self
-                .data
-                .tasks
-                .iter()
-                .find(|t| t.path.eq_ignore_ascii_case(path))
-                .map(|t| {
-                    (
-                        Target::Task(t.path.clone()),
-                        t.actions
-                            .iter()
-                            .map(|a| format!("{}   {}  {}", a.kind, a.path, a.args))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    )
-                }),
-        });
-        if let Some((_, cmd)) = &current
-            && !cmd.is_empty()
-        {
-            detail.push_str(&format!(
-                "\n\n{}\n{cmd}",
-                self.t(
-                    "当前配置的命令 · 事发时的配置可能不同",
-                    "Current command · configuration at the time may differ"
-                )
-            ));
-        }
-        detail.push_str("\n\n");
-        detail.push_str(self.t(
-            "窗口来源未知。仅凭时间相近，无法确认此事件弹出了窗口或触发了其他服务。",
-            "Window origin unknown. Timing alone cannot prove a pop-up or a service trigger.",
-        ));
-        self.dialog = Some(Dialog::Event(
-            self.t("活动详情", "Event details").into(),
-            detail,
-            current.map(|(t, _)| t),
-        ));
+        self.dialog = Some(Dialog::Event(Box::new(snapshot)));
     }
 
     fn row_label(&self, value: String, secondary: bool, active: bool) -> Div {
@@ -2106,9 +2135,8 @@ mod tests {
     use super::*;
     use winordo::usage::TimeSpan;
 
-    #[test]
-    fn timeline_preserves_task_suffixes_and_cross_folder_matches() {
-        let mut event = Event {
+    fn task_property() -> Event {
+        Event {
             at: 0,
             label: r"\应用\同步\Update".into(),
             target: None,
@@ -2121,7 +2149,92 @@ mod tests {
             process_id: None,
             code: None,
             image: None,
+        }
+    }
+
+    #[test]
+    fn event_details_keep_history_separate_from_the_configuration_at_open() {
+        let mut event = task_property();
+        event.target = Some(Target::Task(event.label.clone()));
+        event.event_id = 201;
+        event.record_id = 1234;
+        event.kind = EventKind::Failed;
+        event.instance = Some("{run-a}".into());
+        event.detail = "ActionName=old.exe · ResultCode=5".into();
+        event.code = Some(5);
+        let start = Event {
+            event_id: 100,
+            record_id: 1233,
+            kind: EventKind::Started,
+            detail: "earlier step".into(),
+            code: None,
+            ..event.clone()
         };
+        let other = Event {
+            instance: Some("{run-b}".into()),
+            detail: "unrelated".into(),
+            ..start.clone()
+        };
+        let mut data = Inventory {
+            events: vec![event.clone(), other, start],
+            tasks: vec![Task {
+                path: event.label.clone(),
+                actions: vec![Program {
+                    path: "now.exe".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let details = EventDetails::capture(
+            &data,
+            &event,
+            true,
+            ("Failed", gpui::black()),
+            Some("0x00000005".into()),
+        );
+        data.tasks.clear();
+        data.events.clear();
+        assert_eq!(&*details.title, "Update");
+        assert_eq!(details.identifier.as_deref(), Some(event.label.as_str()));
+        assert!(details.channel.ends_with("TaskScheduler/Operational"));
+        let ids = details.ids.unwrap();
+        assert!(ids.contains("201") && ids.contains("1234"));
+        assert_eq!(details.result.as_deref(), Some("0x00000005"));
+        assert_eq!(&*details.fields, event.detail);
+        let steps = details.steps.unwrap();
+        assert!(steps.lines().next().unwrap().contains("earlier step"));
+        assert_eq!(steps.lines().count(), 2);
+        assert!(!steps.contains("unrelated"));
+        let (target, command) = details.current.unwrap();
+        assert_eq!(Some(target), event.target);
+        assert_eq!(command.trim(), "now.exe");
+    }
+
+    #[test]
+    fn task_properties_and_unknown_targets_do_not_invent_log_or_navigation_links() {
+        let data = Inventory::default();
+        let capture = |event: &Event| {
+            EventDetails::capture(&data, event, false, ("上次运行", gpui::black()), None)
+        };
+        let property = capture(&task_property());
+        assert!(property.channel.contains("不代表完整历史"));
+        assert!(property.ids.is_none() && property.steps.is_none());
+        let unknown = capture(&Event {
+            label: String::new(),
+            task_log: false,
+            event_id: 7040,
+            ..task_property()
+        });
+        assert_eq!(&*unknown.title, "未知目标");
+        assert_eq!(unknown.channel, "System · Service Control Manager");
+        assert!(unknown.identifier.is_none() && unknown.current.is_none());
+    }
+
+    #[test]
+    fn timeline_preserves_task_suffixes_and_cross_folder_matches() {
+        let mut event = task_property();
         let (page, name, folder) = event_identity(&event, "同步 update", false);
         assert_eq!(
             (page, name, folder),

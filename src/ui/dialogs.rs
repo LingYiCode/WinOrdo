@@ -19,7 +19,7 @@ pub(super) enum Dialog {
         _task: gpui::Task<()>,
     },
     CpuRanking(Box<native::resources::CpuRanking>),
-    Event(String, String, Option<Target>),
+    Event(Box<lists::EventDetails>),
     Edit(Box<Editor>),
     Review {
         plans: Vec<Plan>,
@@ -570,6 +570,112 @@ impl Shell {
         summary
     }
 
+    fn event_body(&self, event: &lists::EventDetails) -> Div {
+        let c = self.c;
+        let (kind, color) = event.kind;
+        let summary = stack()
+            .gap(px(4.))
+            .child(
+                line()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        strong(event.title.clone(), 16., c.text)
+                            .id("event-target")
+                            .role(gpui::Role::Heading)
+                            .aria_level(1)
+                            .aria_label(event.title.clone())
+                            .flex_1(),
+                    )
+                    .child(pill(kind, color)),
+            )
+            .when_some(event.identifier.clone(), |column, name| {
+                column.child(text(name, 13., c.muted))
+            })
+            .child(
+                line()
+                    .flex_wrap()
+                    .gap_3()
+                    .font_features(design::tabular())
+                    .child(text(event.time.clone(), 13., c.text))
+                    .when_some(event.ids.clone(), |row, ids| {
+                        row.child(text(ids, 13., c.muted))
+                    }),
+            );
+        let evidence = stack()
+            .gap(px(4.))
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(c.bg)
+            .child(
+                line()
+                    .items_start()
+                    .gap_2()
+                    .child(strong(self.t("来源", "Source"), 13., c.muted).flex_shrink_0())
+                    .child(text(event.channel, 13., c.text).flex_1()),
+            )
+            .when_some(event.result.clone(), |column, result| {
+                column.child(strong(result, 13., c.text))
+            })
+            .when(!event.fields.is_empty(), |column| {
+                column.child(text(event.fields.clone(), 14., c.text))
+            })
+            .when_some(event.instance.clone(), |column, id| {
+                column.child(
+                    line()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            text(self.t("执行实例", "Run instance"), 13., c.muted).flex_shrink_0(),
+                        )
+                        .child(text(id, 13., c.text).flex_1()),
+                )
+            });
+        let mut body = stack().gap_3().child(summary).child(evidence);
+        if let Some(steps) = &event.steps {
+            let label = self.t("同一任务实例的事件", "Events from this task instance");
+            body = body.child(
+                stack()
+                    .gap_1()
+                    .child(strong(label, 14., c.text))
+                    .child(text(steps.clone(), 13., c.text).font_features(design::tabular())),
+            );
+        }
+        if let Some((_, command)) = &event.current
+            && !command.is_empty()
+        {
+            let note = self.t(
+                "事发时的配置可能不同",
+                "Configuration may have changed since this event.",
+            );
+            let heading = line()
+                .flex_wrap()
+                .gap_2()
+                .child(strong(self.t("当前命令", "Current command"), 14., c.text))
+                .child(text(note, 13., c.muted));
+            body = body.child(stack().gap_1().child(heading).child(text(
+                command.clone(),
+                13.,
+                c.text,
+            )));
+        }
+        let caution = self.t(
+            "窗口来源未知。仅凭时间相近，无法确认此事件弹出了窗口或触发了其他服务。",
+            "Window origin unknown. Timing alone cannot prove a pop-up or a service trigger.",
+        );
+        body.child(
+            line()
+                .items_start()
+                .gap_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(c.line)
+                .child(icon(I::Info, 15., c.muted).mt(px(2.)))
+                .child(text(caution, 13., c.muted).flex_1()),
+        )
+    }
+
     fn review_body(&self, plans: &[Plan], skipped: &[String]) -> Div {
         let c = self.c;
         let control = plans.iter().any(|p| p.action().is_control());
@@ -825,8 +931,9 @@ impl Shell {
                 text(self.t("请稍候", "Please wait"), 14., c.muted),
             ),
             Dialog::ReleaseNotes => self.release_notes(),
-            Dialog::Info(title, message) | Dialog::Event(title, message, _) => {
-                if let Dialog::Event(_, _, Some(t)) = dialog {
+            Dialog::Info(title, message) => (title.clone(), text(message.clone(), 14., c.text)),
+            Dialog::Event(event) => {
+                if let Some((t, _)) = &event.current {
                     let target = t.clone();
                     buttons = buttons.child(self.button(
                         "source",
@@ -840,7 +947,7 @@ impl Shell {
                         },
                     ).focusable().tab_stop(true));
                 }
-                (title.clone(), text(message.clone(), 14., c.text))
+                (self.t("活动详情", "Event details").into(), self.event_body(event))
             }
             Dialog::Edit(e) => {
                 buttons = buttons.child(self.button(
@@ -957,11 +1064,9 @@ impl Shell {
             // In a review, keep Back/Cancel away from the operation itself.
             buttons = if matches!(
                 dialog,
-                Dialog::Info(..)
-                    | Dialog::ReleaseNotes
-                    | Dialog::Event(_, _, None)
-                    | Dialog::CheckingCpu { .. }
-            ) {
+                Dialog::Info(..) | Dialog::ReleaseNotes | Dialog::CheckingCpu { .. }
+            ) || matches!(dialog, Dialog::Event(event) if event.current.is_none())
+            {
                 buttons.child(cancel_button)
             } else {
                 line().child(cancel_button).child(spacer()).child(buttons)
