@@ -2,11 +2,45 @@
 use super::*;
 use gpui::{Context, WeakEntity, WeakFocusHandle, uniform_list};
 use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar};
+use preferences::Section;
 use winordo::interaction::{QuickSearch, Symptom, move_selection};
 
 use std::{ops::Range, sync::Arc};
 
 const PAGE_COUNT: usize = NAV.len() + 4;
+
+// These are alternate names for the existing section destinations, never
+// commands. Keep both languages searchable without lengthening the summaries.
+const SETTING_CONTROLS: &[(Section, &str, &str)] = &[
+    (Section::Appearance, "应用主题", "App theme"),
+    (Section::Appearance, "跟随系统", "System"),
+    (Section::Appearance, "浅色", "Light"),
+    (Section::Appearance, "深色", "Dark"),
+    (Section::Appearance, "强调色", "Accent color"),
+    (Section::Appearance, "晴蓝", "Azure"),
+    (Section::Appearance, "鸢尾紫", "Iris"),
+    (Section::Appearance, "湖青", "Lagoon"),
+    (Section::Appearance, "莓果红", "Berry"),
+    (Section::Appearance, "界面语言", "Language"),
+    (Section::Appearance, "简体中文", "English"),
+    (Section::Appearance, "列表字号", "List text size"),
+    (Section::Appearance, "标准", "Standard"),
+    (Section::Appearance, "大号", "Larger"),
+    (Section::Appearance, "紧凑列表", "Compact rows"),
+    (Section::About, "本版更新", "What's new"),
+    (Section::About, "检查更新", "Check for updates"),
+    (
+        Section::About,
+        "自动检查更新",
+        "Check for updates automatically",
+    ),
+    (Section::About, "项目主页", "Repository"),
+    (Section::About, "使用指南", "User guide"),
+    (Section::About, "问题反馈", "Feedback"),
+    (Section::About, "历史版本", "All releases"),
+    (Section::About, "AGPL-3.0-only", "AGPL-3.0-only"),
+    (Section::About, "开源组件", "Components"),
+];
 
 gpui::actions!(quick_jump, [NextHit, PreviousHit]);
 
@@ -52,7 +86,7 @@ fn suggestion(problem: Symptom, en: bool) -> (Page, &'static str) {
 
 enum Entry {
     Page(Page),
-    Setting(preferences::Section),
+    Setting(Section),
     Service { display: String, name: String },
     Task(String),
 }
@@ -136,8 +170,51 @@ impl Catalog {
         });
         let tasks = data.tasks.iter().map(|t| Entry::Task(t.path.clone()));
         // Empty queries keep showing only the main pages, as before.
-        let settings = preferences::Section::ALL.into_iter().map(Entry::Setting);
+        let settings = Section::ALL.into_iter().map(Entry::Setting);
         Self(pages.chain(settings).chain(services).chain(tasks).collect())
+    }
+
+    fn matches(&self, query: &str, en: bool, search: &mut QuickSearch, limit: usize) -> Vec<Hit> {
+        // A single ASCII letter is too broad. A single CJK character can
+        // already distinguish a control, for example “紫”.
+        let controls = if query.len() < 2 {
+            &[]
+        } else {
+            SETTING_CONTROLS
+        };
+        let labels = self.0.iter().map(|e| e.labels(en));
+        let aliases = controls.iter().map(|&(_, zh, english)| (zh, english));
+        // Reserve enough ranks for duplicates, but only highlight the visible
+        // results. The inventory is searched once, regardless of its size.
+        let ranked = search.rank(labels.chain(aliases), query, limit + controls.len());
+        let mut seen = [false; Section::ALL.len()];
+        ranked
+            .into_iter()
+            .filter_map(|rank| {
+                let control = rank.checked_sub(self.0.len()).map(|i| controls[i]);
+                let index = control.map_or(rank, |(section, _, _)| PAGE_COUNT + section as usize);
+                let entry = &self.0[index];
+                if let Entry::Setting(section) = entry
+                    && std::mem::replace(&mut seen[*section as usize], true)
+                {
+                    return None;
+                }
+                let mut hit = Hit::matched(index, entry, en, search);
+                if let Some((_, zh, english)) = control {
+                    let (local, other) = if en { (english, zh) } else { (zh, english) };
+                    let mut alias = search.highlights(local);
+                    hit.control = Some(if alias.is_empty() {
+                        alias = search.highlights(other);
+                        other
+                    } else {
+                        local
+                    });
+                    hit.alias = alias;
+                }
+                Some(hit)
+            })
+            .take(limit)
+            .collect()
     }
 }
 
@@ -145,6 +222,7 @@ impl Catalog {
 struct Hit {
     index: usize,
     problem: Option<Symptom>,
+    control: Option<&'static str>,
     title: Vec<Range<usize>>,
     alias: Vec<Range<usize>>,
 }
@@ -155,6 +233,7 @@ impl Hit {
         let mut hit = Self {
             index,
             problem: None,
+            control: None,
             title: search.highlights(title),
             alias: search.highlights(alias),
         };
@@ -367,15 +446,9 @@ impl Palette {
     fn filter(&mut self, cx: &mut Context<Self>) {
         let query = self.query.trim();
         let limit = if query.is_empty() { PAGE_COUNT } else { 48 };
-        let ranked = self.search.rank(
-            self.catalog.0.iter().map(|e| e.labels(self.en)),
-            query,
-            limit,
-        );
-        self.hits = ranked
-            .into_iter()
-            .map(|index| Hit::matched(index, &self.catalog.0[index], self.en, &mut self.search))
-            .collect();
+        self.hits = self
+            .catalog
+            .matches(query, self.en, &mut self.search, limit);
         if winordo::launch::lookup_input(query).is_some() {
             if let Some(index) = self
                 .catalog
@@ -409,7 +482,8 @@ impl Palette {
                     .iter()
                     .take_while(|h| {
                         let (title, alias) = self.catalog.0[h.index].labels(self.en);
-                        title.eq_ignore_ascii_case(query) || alias.eq_ignore_ascii_case(query)
+                        title.eq_ignore_ascii_case(query)
+                            || h.control.unwrap_or(alias).eq_ignore_ascii_case(query)
                     })
                     .count();
                 self.hits.insert(
@@ -523,7 +597,9 @@ impl Palette {
             Entry::Task(_) => (Page::Tasks, true),
         };
         let (title, alias) = entry.row_labels(self.en);
-        let alias = hit.problem.map_or(alias, |p| suggestion(p, self.en).1);
+        let alias = hit
+            .problem
+            .map_or(hit.control.unwrap_or(alias), |p| suggestion(p, self.en).1);
         let alias = ((detail || hit.problem.is_some() || !hit.alias.is_empty()) && title != alias)
             .then(|| gpui::SharedString::from(alias.to_owned()));
         let title = gpui::SharedString::from(title.to_owned());
@@ -547,7 +623,7 @@ impl Palette {
             .role(gpui::Role::ListBoxOption)
             .aria_label(title.clone())
             .when(
-                matches!(entry, Entry::Task(_) | Entry::Service { .. }),
+                matches!(entry, Entry::Task(_) | Entry::Service { .. }) || hit.control.is_some(),
                 |el| {
                     el.when_some(alias.clone(), |el, description| {
                         el.aria_description(description)
@@ -753,7 +829,6 @@ impl Render for Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use preferences::Section;
 
     #[test]
     fn matching_task_names_show_distinct_folders_and_rank_by_full_path() {
@@ -848,11 +923,12 @@ mod tests {
     fn settings_can_be_found_by_control_name_without_filling_the_default_menu() {
         let catalog = Catalog::default();
         let mut search = QuickSearch::default();
-        let pages = search.rank(catalog.0.iter().map(|e| e.labels(false)), "", PAGE_COUNT);
+        let pages = catalog.matches("", false, &mut search, PAGE_COUNT);
+        assert_eq!(pages.len(), PAGE_COUNT);
         assert!(
             pages
                 .iter()
-                .all(|&i| matches!(catalog.0[i], Entry::Page(_)))
+                .all(|hit| matches!(catalog.0[hit.index], Entry::Page(_)))
         );
         for (query, english, section) in [
             ("检查更新", false, Section::About),
@@ -866,11 +942,60 @@ mod tests {
             ("refresh interval", true, Section::Refresh),
             ("reduced motion", true, Section::Motion),
         ] {
-            let results = search.rank(catalog.0.iter().map(|e| e.labels(english)), query, 48);
+            let results = catalog.matches(query, english, &mut search, 48);
             assert!(
-                matches!(results.first().map(|&i|&catalog.0[i]),Some(Entry::Setting(actual)) if *actual==section),
+                matches!(results.first().map(|hit| &catalog.0[hit.index]), Some(Entry::Setting(actual)) if *actual == section),
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn bilingual_control_names_highlight_one_section_without_creating_actions() {
+        let catalog = Catalog::default();
+        let mut search = QuickSearch::default();
+        for &(section, zh, english) in SETTING_CONTROLS {
+            for name in [zh, english] {
+                for en in [false, true] {
+                    let hits = catalog.matches(name, en, &mut search, 48);
+                    let first = hits.first().expect(name);
+                    assert!(
+                        matches!(catalog.0[first.index], Entry::Setting(s) if s == section),
+                        "{name}"
+                    );
+                    assert_eq!(first.control, Some(name));
+                    let marked: String = first.alias.iter().map(|r| &name[r.clone()]).collect();
+                    assert_eq!(marked, name.replace(' ', ""));
+                    assert_eq!(hits.iter().filter(|h| h.index == first.index).count(), 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matching_multiple_controls_keeps_room_for_other_destinations() {
+        let data = Inventory {
+            tasks: (0..100)
+                .map(|i| Task {
+                    path: format!(r"\Jobs\Check for updates {i}"),
+                    ..Task::default()
+                })
+                .collect(),
+            ..Inventory::default()
+        };
+        let catalog = Catalog::new(&data);
+        let mut search = QuickSearch::default();
+        let hits = catalog.matches("CHECK for updatES", true, &mut search, 48);
+        assert_eq!(hits.len(), 48);
+        assert_eq!(
+            hits.iter()
+                .filter(|h| matches!(catalog.0[h.index], Entry::Setting(Section::About)))
+                .count(),
+            1
+        );
+        let hits = catalog.matches("开组", true, &mut search, 48);
+        let first = &hits[0];
+        assert_eq!(first.control, Some("开源组件"));
+        assert_eq!(first.alias, [0..3, 6..9]);
     }
 }
