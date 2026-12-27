@@ -42,6 +42,7 @@ use gpui_kit::{
 use lists::{Filter, Row};
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
+    ops::ControlFlow,
     path::PathBuf,
     time::Duration,
 };
@@ -54,14 +55,31 @@ use winordo::{
     analysis::{self, Finding, Graph, Stats},
     interaction::{Guide, Visits},
     model::*,
-    native::{self, resources::Monitor},
+    native::{self, elevation::Outcome as Elevation, resources::Monitor},
     settings::{self, Accent, Appearance, Interface, Language, Preferences, Theme},
     store::{Record, Store},
 };
 
 type Cx<'a> = Context<'a, Shell>;
 
+fn startup_request(enabled: bool, ask: impl FnOnce() -> Elevation) -> ControlFlow<(), Elevation> {
+    if !enabled {
+        return ControlFlow::Continue(Elevation::Skipped);
+    }
+    match ask() {
+        Elevation::Launched => ControlFlow::Break(()),
+        other => ControlFlow::Continue(other),
+    }
+}
+
 pub fn run() -> Result<()> {
+    let ControlFlow::Continue(request) =
+        startup_request(native::elevation::should_request(), || {
+            native::elevation::request(None)
+        })
+    else {
+        return Ok(());
+    };
     let rt = Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("winordo")
@@ -124,7 +142,7 @@ pub fn run() -> Result<()> {
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("WinOrdo · 时序");
-            cx.new(|cx| Shell::new(window, cx, handle, dir, prefs, initial_inventory))
+            cx.new(|cx| Shell::new(window, cx, handle, dir, prefs, initial_inventory, request))
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
@@ -353,6 +371,37 @@ fn settings_load_notice(file: &str, error: &anyhow::Error, language: Language) -
     format!("{summary}\n\n{error:#}")
 }
 
+fn elevation_notice(
+    outcome: Elevation,
+    language: Language,
+    existing: Option<String>,
+) -> Option<String> {
+    let (zh, en) = match outcome {
+        Elevation::Cancelled => (
+            "已取消授权，正以普通权限运行",
+            "Cancelled. Running without admin rights.",
+        ),
+        Elevation::Denied => (
+            "Windows 拒绝授权，正以普通权限运行",
+            "Access denied. Running without admin rights.",
+        ),
+        Elevation::Failed => (
+            "管理员启动失败，正以普通权限运行",
+            "Admin launch failed. Running without admin rights.",
+        ),
+        Elevation::UnknownElevation => (
+            "无法确认当前权限，已继续启动",
+            "Could not verify privileges. Continuing startup.",
+        ),
+        Elevation::AlreadyElevated | Elevation::Skipped | Elevation::Launched => return existing,
+    };
+    let summary = if language == Language::En { en } else { zh };
+    Some(match existing {
+        Some(details) => format!("{summary}\n\n{details}"),
+        None => summary.to_owned(),
+    })
+}
+
 impl Shell {
     fn new(
         window: &mut Window,
@@ -361,6 +410,7 @@ impl Shell {
         dir: PathBuf,
         prefs: Result<Preferences>,
         initial_inventory: InventoryTask,
+        request: Elevation,
     ) -> Self {
         let language = prefs.as_ref().map(|p| p.language).unwrap_or_default();
         let mut notice = prefs
@@ -380,6 +430,9 @@ impl Shell {
             Appearance::default()
         });
         let prefs = prefs.unwrap_or_default();
+        // A marker alone cannot establish either Windows privileges or consent.
+        let goal =
+            native::elevation::resumed_goal().filter(|_| native::updates::elevated() == Some(true));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx));
@@ -444,7 +497,7 @@ impl Shell {
             appearance,
             preferences: Default::default(),
             auto_refresh: Default::default(),
-            guide: (!ui.guide_completed).then(guide::Tour::new),
+            guide: (!ui.guide_completed && goal.is_none()).then(guide::Tour::new),
             quick: None,
             visits: Visits::default(),
             motion: motion::Motion::default(),
@@ -460,7 +513,7 @@ impl Shell {
             compact: false,
             wide: false,
             short: false,
-            notice,
+            notice: elevation_notice(request, language, notice),
             acknowledgement: None,
             dialog: None,
             data: Inventory::default(),
@@ -494,7 +547,9 @@ impl Shell {
         this.localize(window, cx);
         this.receive_inventory(initial_inventory, cx);
         this.poll(cx);
-        if let Some(path) = sources::startup_path(std::env::args_os().skip(1)) {
+        if let Some(problem) = goal {
+            this.investigate(problem, window, cx);
+        } else if let Some(path) = sources::startup_path(std::env::args_os().skip(1)) {
             this.lookup_program(&path, window, cx);
         }
         this
@@ -1138,6 +1193,47 @@ impl Render for Shell {
 #[cfg(test)]
 mod header_tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_relaunch_skips_the_original_window() {
+        assert_eq!(
+            startup_request(false, || panic!("unexpected prompt")),
+            ControlFlow::Continue(Elevation::Skipped)
+        );
+        assert!(startup_request(true, || Elevation::Launched).is_break());
+        for outcome in [
+            Elevation::Cancelled,
+            Elevation::Denied,
+            Elevation::Failed,
+            Elevation::UnknownElevation,
+            Elevation::AlreadyElevated,
+            Elevation::Skipped,
+        ] {
+            assert_eq!(
+                startup_request(true, || outcome),
+                ControlFlow::Continue(outcome)
+            );
+        }
+    }
+
+    #[test]
+    fn startup_fallback_explains_permissions_and_keeps_settings_details() {
+        let details = "interface.toml\n\nAccess denied";
+        for outcome in [Elevation::Cancelled, Elevation::Denied, Elevation::Failed] {
+            for (lang, phrase) in [
+                (Language::Zh, "普通权限"),
+                (Language::En, "without admin rights"),
+            ] {
+                let notice = elevation_notice(outcome, lang, Some(details.into())).unwrap();
+                assert!(notice_summary(&notice).contains(phrase));
+                assert!(notice.ends_with(details));
+            }
+        }
+        assert_eq!(
+            elevation_notice(Elevation::Skipped, Language::En, Some(details.into())).as_deref(),
+            Some(details)
+        );
+    }
 
     #[test]
     fn footer_only_offers_details_for_reported_limitations() {
