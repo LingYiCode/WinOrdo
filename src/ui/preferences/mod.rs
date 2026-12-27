@@ -96,6 +96,52 @@ impl Section {
     }
 }
 
+struct SidebarLayout {
+    row: f32,
+    gap: f32,
+    inset: f32,
+    replay: f32,
+    hint: bool,
+}
+
+impl SidebarLayout {
+    const HINT_HEIGHT: f32 = 39.;
+
+    fn for_window(height: f32, compact: bool, short: bool) -> Self {
+        let spacing = design::page_spacing(compact, short);
+        let bars = design::TITLE_BAR_HEIGHT + design::NAV_HEIGHT + design::FOOTER_HEIGHT;
+        let heading = spacing.top + design::HEADING + design::LEADING + spacing.gap;
+        let available = height - bars - heading - design::PAGE_PADDING_BOTTOM - 2.; // Panel borders.
+        let mut layout = Self {
+            row: if short { 42. } else { 47. },
+            gap: 4.,
+            inset: 10.,
+            replay: 39.,
+            hint: false,
+        };
+        let normal = layout.required_height();
+        if available >= normal + Self::HINT_HEIGHT {
+            layout.hint = true;
+        } else if available < normal {
+            // Keep the tour pinned. Below the minimum hit area, scroll only the tabs.
+            layout.gap = 1.;
+            layout.inset = 4.;
+            layout.replay = 28.;
+            let free = available - layout.required_height();
+            let row = layout.row + (free / Section::ALL.len() as f32).floor();
+            layout.row = row.clamp(26., layout.row);
+        }
+        layout
+    }
+
+    fn required_height(&self) -> f32 {
+        let count = Section::ALL.len() as f32;
+        let tabs = count * self.row + (count - 1.) * self.gap;
+        let footer = 1. + self.inset.min(8.) + self.replay;
+        2. * self.inset + tabs + footer + if self.hint { Self::HINT_HEIGHT } else { 0. }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) active: Section,
@@ -228,8 +274,9 @@ impl Shell {
         if let Some(target) = self.preferences.category_target(w.viewport_size().height) {
             self.preferences.categories.scroll_to_item(target);
         }
-        let height = if self.short { 42. } else { 47. };
-        let stride = height + 4.;
+        let layout =
+            SidebarLayout::for_window(w.viewport_size().height.into(), self.compact, self.short);
+        let stride = layout.row + layout.gap;
         let position = motion::position(
             "settings-marker",
             active as usize,
@@ -241,12 +288,22 @@ impl Shell {
             .absolute()
             .left_0()
             .top(px(stride * position))
-            .h(px(height))
+            .h(px(layout.row))
             .w_full()
             .rounded(px(8.))
             .bg(c.tint)
-            .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(c.accent));
-        let mut nav = stack().relative().gap(px(4.)).flex_1().child(marker);
+            .child(
+                div()
+                    .w(px(3.))
+                    .h(px((layout.row - 12.).min(20.)))
+                    .rounded_full()
+                    .bg(c.accent),
+            );
+        let mut nav = stack()
+            .relative()
+            .gap(px(layout.gap))
+            .flex_1()
+            .child(marker);
         for (i, section) in Section::ALL.into_iter().enumerate() {
             let chosen = section == active;
             let hot = motion::hover(
@@ -266,7 +323,7 @@ impl Shell {
                     .aria_selected(chosen)
                     .focusable()
                     .tab_stop(chosen)
-                    .h(px(height))
+                    .h(px(layout.row))
                     .w_full()
                     .flex_shrink_0()
                     .gap(px(11.))
@@ -332,23 +389,36 @@ impl Shell {
                 }
             });
         let replay = self.t("首次使用引导", "Welcome tour");
-        self.panel()
+        stack()
             .flex_shrink_0()
-            .w(px(if self.compact { 190. } else { 222. }))
-            .p(inset)
-            .child(
-                text(self.t("设置分类", "Settings menu"), 12., c.muted)
-                    .flex_shrink_0()
-                    .px_3()
-                    .py_2()
-                    .mb_1(),
-            )
+            .w(px(if self.compact { 202. } else { 240. }))
+            .rounded_l(px(design::RADIUS_PANEL - 1.))
+            .bg(c.nav)
+            .border_r_1()
+            .border_color(c.line)
+            .px(inset)
+            .py(px(layout.inset))
+            .when(layout.hint, |el| {
+                el.child(
+                    line()
+                        .flex_shrink_0()
+                        .h(px(SidebarLayout::HINT_HEIGHT))
+                        .px(px(14.))
+                        .gap(px(11.))
+                        .child(icon(I::ArrowUpDown, 17., c.muted))
+                        .child(text(
+                            self.t("上下键切换分类", "Use Up / Down"),
+                            12.,
+                            c.muted,
+                        )),
+                )
+            })
             .child(categories)
             .child(self.divider())
             .child(
                 line()
                     .flex_shrink_0()
-                    .mt_2()
+                    .mt(px(layout.inset.min(8.)))
                     .id("tour-replay")
                     .role(Role::Button)
                     .aria_label(replay)
@@ -360,7 +430,7 @@ impl Shell {
                     .px_2()
                     .gap_2()
                     .rounded(px(7.))
-                    .h(px(39.))
+                    .h(px(layout.replay))
                     .cursor_pointer()
                     .hover(move |v| v.bg(c.hover))
                     .active(|v| v.opacity(0.72))
@@ -438,20 +508,34 @@ impl Shell {
             .flex_1()
             .overflow_y_scrollbar()
             .child(body);
-        line()
+        self.panel()
+            .flex_row()
             .w_full()
-            .min_h_0()
             .flex_1()
             .items_stretch()
-            .gap(px(if self.compact { 12. } else { 18. }))
             .child(self.sidebar(w, cx))
-            .child(self.panel().flex_1().overflow_hidden().child(scroll))
+            .child(stack().flex_1().overflow_hidden().child(scroll))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_windows_fit_all_categories_and_the_tour_before_resorting_to_scroll() {
+        for (height, available) in [(396., 204.), (428., 236.)] {
+            let layout = SidebarLayout::for_window(height, true, true);
+            assert!(layout.required_height() <= available);
+            assert!(layout.row >= 26. && layout.replay >= 28.);
+        }
+        let smaller = SidebarLayout::for_window(370., true, true);
+        assert!(smaller.required_height() > 178.);
+        assert!(smaller.row >= 26. && smaller.replay >= 28.);
+        let regular = SidebarLayout::for_window(590., true, true);
+        assert!(regular.hint && regular.required_height() <= 398.);
+        assert_eq!(regular.row + regular.gap, 46.);
+    }
 
     #[test]
     fn read_buttons_report_disabled_only_while_unavailable() {

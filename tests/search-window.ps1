@@ -489,9 +489,13 @@ public static class WinOrdoSearchTest {
         };
         resize(width,height);
         if (!GetClientRect(h,out area)) throw new Exception("Missing test window.");
-        resize(2*width-area.W,2*height-area.H);
-        if (!GetClientRect(h,out area) || Math.Abs(area.W/dpi-805)>1 || Math.Abs(area.H/dpi-396)>1)
-            throw new Exception("Expected an 805 by 396 client area. Build with --features frame-metrics.");
+        int extraWidth=width-area.W, extraHeight=height-area.H;
+        Action<int> resizeClient = clientHeight => {
+            resize(width+extraWidth,(int)(clientHeight*dpi)+extraHeight);
+            if (!GetClientRect(h,out area) || Math.Abs(area.W/dpi-805)>1 || Math.Abs(area.H/dpi-clientHeight)>1)
+                throw new Exception("Expected an 805 by " + clientHeight + " client area. Build with --features frame-metrics.");
+        };
+        resizeClient(396);
 
         // Look for the blue top border of each focused control, away from its text.
         Action<int,int,int,string> focus = (x,y,w,name) => {
@@ -509,7 +513,16 @@ public static class WinOrdoSearchTest {
 
         Click(child,area.W-(int)(40*dpi),(int)(74*dpi)); // Settings
         Key(child,35); // End
-        focus(40,252,125,"About category");
+        focus(40,281,125,"About category");
+        if (Region(child,204,287,7,12,countBlue:true)<12*dpi*0.75)
+            throw new Exception("The six settings categories should fit without a scrollbar.");
+        Key(child,36); // Home
+        focus(40,149,125,"Appearance category");
+
+        // Only the shorter viewport needs to scroll the categories.
+        resizeClient(370);
+        Key(child,35);
+        focus(40,262,125,"About in the scrolling rail");
         // WM_MOUSEWHEEL takes screen coordinates. Post only to this background window.
         var wheel = new Point((int)(72*dpi),(int)(217*dpi));
         Send(child,0x200,0,(wheel.X & 65535) | (wheel.Y<<16));
@@ -523,13 +536,14 @@ public static class WinOrdoSearchTest {
         Send(child,0x200,0,5 | (5<<16));
         Thread.Sleep(610);
         // The blank right side of About loses its selection tint after scrolling away.
-        if (Region(child,155,263,14,12,true)!=1) throw new Exception("Cannot scroll away from About.");
+        if (Region(child,155,265,14,10,true)!=1) throw new Exception("Cannot scroll away from About.");
         Tabs(child,15);
-        focus(40,252,125,"About after manual scrolling");
+        focus(40,262,125,"About after manual scrolling");
         // Sample the right focus edge clear of the scrollbar, even while it fades.
-        if (Region(child,184,259,7,20,countBlue:true)<20*dpi*0.75)
+        if (Region(child,198,269,7,12,countBlue:true)<12*dpi*0.75)
             throw new Exception("Settings scrollbar overlaps the About focus border.");
 
+        resizeClient(396);
         Click(child,area.W-(int)(92*dpi),(int)(185*dpi)); // Local release notes
         Func<long> title = () => Region(child,145,47,148,24);
         Func<long> paragraph = () => Region(child,111,98,272,33);
