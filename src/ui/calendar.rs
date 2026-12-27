@@ -33,6 +33,10 @@ struct DayActivity {
     failed: usize,
 }
 
+fn run_unit(count: usize) -> &'static str {
+    if count == 1 { "run" } else { "runs" }
+}
+
 impl DayActivity {
     fn add(&mut self, hour: usize, run: &Occurrence) {
         self.runs += 1;
@@ -46,6 +50,23 @@ impl DayActivity {
             Hour::Recorded
         };
         self.hours[hour] = self.hours[hour].max(kind);
+    }
+
+    fn tooltip(self, day: NaiveDate, english: bool) -> String {
+        if english {
+            format!(
+                "{day} · {} {} · {} planned · {} failed",
+                self.runs,
+                run_unit(self.runs),
+                self.planned,
+                self.failed
+            )
+        } else {
+            format!(
+                "{day} · 共 {} 项 · 预计 {} 项 · 失败 {} 项",
+                self.runs, self.planned, self.failed
+            )
+        }
     }
 
     fn daily_total(self) -> Option<(String, Hour)> {
@@ -543,17 +564,7 @@ impl Shell {
                 } else {
                     c.text
                 };
-                let tip = if self.en() {
-                    format!(
-                        "{day} · {} runs · {} planned · {} failed",
-                        activity.runs, activity.planned, activity.failed
-                    )
-                } else {
-                    format!(
-                        "{day} · 共 {} 项 · 预计 {} 项 · 失败 {} 项",
-                        activity.runs, activity.planned, activity.failed
-                    )
-                };
+                let tip = activity.tooltip(day, self.en());
                 let date = line()
                     .gap(px(if sizing.daily { 2. } else { 3. }))
                     .child(
@@ -621,7 +632,7 @@ impl Shell {
                     .overflow_hidden()
                     .child(date)
                     .when(!sizing.daily && activity.runs > 0, |s| {
-                        let unit = self.t("次", if activity.runs == 1 { "run" } else { "runs" });
+                        let unit = self.t("次", run_unit(activity.runs));
                         let color = if activity.failed > 0 { c.bad } else { c.muted };
                         s.child(
                             stack()
@@ -679,6 +690,7 @@ impl Shell {
             Mode::Day => self.t("当日安排", "Day agenda").to_owned(),
         };
         let summary = &cal.summary;
+        let count = cal.agenda.len();
         let mut panel = self
             .panel()
             .p(px(if self.short { 10. } else { 13. }))
@@ -689,7 +701,7 @@ impl Shell {
                     .justify_between()
                     .child(strong(heading, 15., c.text).font_features(design::tabular()))
                     .child(text(
-                        format!("{} {}", cal.agenda.len(), self.t("项", "runs")),
+                        format!("{count} {}", self.t("项", run_unit(count))),
                         design::CAPTION,
                         c.muted,
                     )),
@@ -1017,6 +1029,27 @@ mod tests {
             path: path.into(),
             planned,
             failed,
+        }
+    }
+
+    #[test]
+    fn calendar_counts_use_singular_only_for_one_run() {
+        let day = date(2026, 11, 27);
+        for (runs, unit) in [(0, "runs"), (1, "run"), (2, "runs")] {
+            let activity = DayActivity {
+                runs,
+                planned: runs,
+                ..DayActivity::default()
+            };
+            assert_eq!(run_unit(runs), unit);
+            assert_eq!(
+                activity.tooltip(day, true),
+                format!("2026-11-27 · {runs} {unit} · {runs} planned · 0 failed")
+            );
+            assert_eq!(
+                activity.tooltip(day, false),
+                format!("2026-11-27 · 共 {runs} 项 · 预计 {runs} 项 · 失败 0 项")
+            );
         }
     }
 
