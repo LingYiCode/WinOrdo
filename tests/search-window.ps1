@@ -137,10 +137,19 @@ public static class WinOrdoSearchTest {
         Thread.Sleep(510);
     }
 
-    public static void Tour(string path, bool skip) {
-        var start = new ProcessStartInfo(path,"--no-activate");
+    // Isolate the Windows profile of each child without changing the test host.
+    static ProcessStartInfo TestStart(string path, bool compact=false) {
+        var start = new ProcessStartInfo(path,compact ? "--no-activate --compact-test" : "--no-activate");
         start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
         start.UseShellExecute = false;
+        string profile = System.IO.Path.Combine(start.WorkingDirectory,"local");
+        System.IO.Directory.CreateDirectory(profile);
+        start.EnvironmentVariables["LOCALAPPDATA"] = profile;
+        return start;
+    }
+
+    public static void Tour(string path, bool skip) {
+        var start = TestStart(path);
         using (var child=Process.Start(start)) {
             try {
                 WaitForWindow(child);
@@ -265,9 +274,7 @@ public static class WinOrdoSearchTest {
     }
 
     public static void Interactions(string path,int rounds) {
-        var start=new ProcessStartInfo(path,"--no-activate");
-        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute=false;
+        var start = TestStart(path);
         start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
         using(var child=Process.Start(start)) {
             try {
@@ -637,10 +644,8 @@ public static class WinOrdoSearchTest {
     }
 
     public static void CheckShortcuts(string path, bool compact) {
-        var start = new ProcessStartInfo(path,compact ? "--no-activate --compact-test" : "--no-activate");
+        var start = TestStart(path,compact);
         if (compact) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
-        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute = false;
         using (var child = Process.Start(start)) {
             try {
                 WaitForWindow(child);
@@ -794,9 +799,7 @@ public static class WinOrdoSearchTest {
     // Exercise the short-window layout without depending on specific CPU values.
     // Pin the top readings before filtering. Background sampling continues.
     public static double CheckCpu(string path) {
-        var start = new ProcessStartInfo(path,"--no-activate");
-        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute = false;
+        var start = TestStart(path);
         using (var child = Process.Start(start)) {
             try {
                 WaitForWindow(child);
@@ -863,9 +866,7 @@ public static class WinOrdoSearchTest {
     }
 
     public static void Settings(string path,int rounds,bool measure) {
-        var start=new ProcessStartInfo(path,"--no-activate");
-        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute=false;
+        var start = TestStart(path);
         if(measure) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
         using(var child=Process.Start(start)){
             try {
@@ -900,9 +901,7 @@ public static class WinOrdoSearchTest {
     }
 
     public static void Navigation(string path,int rounds) {
-        var start=new ProcessStartInfo(path,"--no-activate");
-        start.WorkingDirectory=System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute=false;
+        var start = TestStart(path);
         start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
         using(var child=Process.Start(start)){
             try {
@@ -937,10 +936,8 @@ public static class WinOrdoSearchTest {
     }
 
     public static double[] Run(string path, int rounds, bool frames) {
-        var start = new ProcessStartInfo(path,"--no-activate");
+        var start = TestStart(path);
         if (frames) start.EnvironmentVariables["WINORDO_FRAME_METRICS"]="1";
-        start.WorkingDirectory = System.IO.Path.GetDirectoryName(path);
-        start.UseShellExecute = false;
         using (var child = Process.Start(start)) {
             try {
                 WaitForWindow(child);
