@@ -52,7 +52,40 @@ const ICONS: [[Glyph; 2]; 10] = [
 ];
 
 pub(super) fn glyphs() -> impl Iterator<Item = Glyph> {
-    ICONS.into_iter().flatten().chain([BRAND])
+    ICONS
+        .into_iter()
+        .chain(
+            preferences::Section::ALL
+                .into_iter()
+                .map(preferences::Section::glyph_pair),
+        )
+        .flatten()
+        .chain([BRAND])
+}
+
+fn navigation_icon(pair: [Glyph; 2], filled: bool, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(pair[filled as usize].0)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+impl preferences::Section {
+    fn glyph_pair(self) -> [Glyph; 2] {
+        match self {
+            Self::Appearance => glyph_pair!("appearance"),
+            Self::Motion => glyph_pair!("motion"),
+            Self::Refresh => glyph_pair!("refresh"),
+            Self::Keys => glyph_pair!("shortcuts"),
+            Self::Data => glyph_pair!("data"),
+            Self::About => glyph_pair!("about"),
+        }
+    }
+
+    pub(super) fn icon(self, filled: bool, size: f32, color: Hsla) -> Svg {
+        navigation_icon(self.glyph_pair(), filled, size, color)
+    }
 }
 
 pub(super) fn brand_icon(side: f32) -> gpui::Img {
@@ -75,11 +108,7 @@ fn tab_target(stacked: bool) -> Div {
 
 impl Page {
     pub(super) fn page_icon(self, filled: bool, size: f32, color: Hsla) -> Svg {
-        svg()
-            .path(ICONS[self.tab_page() as usize][filled as usize].0)
-            .size(px(size))
-            .flex_shrink_0()
-            .text_color(color)
+        navigation_icon(ICONS[self.tab_page() as usize], filled, size, color)
     }
 
     fn tab_label(self, en: bool, short: bool) -> &'static str {
@@ -557,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn every_page_loads_two_distinct_self_contained_navigation_icons() {
+    fn every_page_and_settings_section_load_two_distinct_self_contained_navigation_icons() {
         let mut listed = Assets
             .list("navigation/")
             .unwrap()
@@ -566,10 +595,14 @@ mod tests {
             .collect::<BTreeSet<_>>();
         let mut artwork = BTreeSet::new();
         let mut view_boxes = BTreeSet::new();
-        for page in NAV.into_iter().chain([Page::Settings, Page::Search]) {
-            let pair = ICONS[page.tab_page() as usize];
+        let pages = NAV
+            .into_iter()
+            .chain([Page::Settings, Page::Search])
+            .map(|page| ICONS[page.tab_page() as usize]);
+        let sections = preferences::Section::ALL.map(preferences::Section::glyph_pair);
+        for pair in pages.chain(sections) {
             for ((path, bytes), state) in pair.into_iter().zip(["_regular.svg", "_filled.svg"]) {
-                assert!(path.ends_with(state), "wrong state for {page:?}: {path}");
+                assert!(path.ends_with(state), "wrong icon state: {path}");
                 assert!(listed.remove(path), "missing or reused icon: {path}");
                 let loaded = Assets.load(path).unwrap().unwrap();
                 assert!(loaded.as_ref() == bytes, "wrong asset for {path}");

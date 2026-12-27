@@ -79,17 +79,6 @@ impl Section {
         if en { english } else { zh }
     }
 
-    fn icon(self) -> I {
-        match self {
-            Self::Appearance => I::Palette,
-            Self::Motion => I::Layers,
-            Self::Refresh => I::RefreshCw,
-            Self::Keys => I::Keyboard,
-            Self::Data => I::Database,
-            Self::About => I::Info,
-        }
-    }
-
     fn offset(self, delta: isize) -> Self {
         Self::ALL[(self as usize)
             .saturating_add_signed(delta)
@@ -483,11 +472,7 @@ impl Shell {
                     .focus_visible(move |v| v.border_color(c.accent))
                     .when(!chosen, |v| v.bg(c.hover.alpha(hot * 0.82)))
                     .active(|v| v.opacity(0.7))
-                    .child(icon(
-                        section.icon(),
-                        17.,
-                        if chosen { ink } else { c.muted },
-                    ))
+                    .child(section.icon(chosen, 17., if chosen { ink } else { c.muted }))
                     .child(
                         text(label, 14., ink)
                             .whitespace_nowrap()
