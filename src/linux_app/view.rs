@@ -190,7 +190,9 @@ impl Desktop {
             .when_some(symbol, |s, glyph| {
                 s.child(icon(glyph, design::BUTTON_ICON_SIZE, fg))
             })
-            .child(text(label, design::CONTROL_FONT_SIZE, fg).whitespace_nowrap())
+            .when(!label.is_empty(), |s| {
+                s.child(text(label, design::CONTROL_FONT_SIZE, fg).whitespace_nowrap())
+            })
     }
 
     fn frame(&self) -> Div {
@@ -928,6 +930,53 @@ impl Desktop {
             })
     }
 
+    fn unit_title(&self, unit: &Unit, cx: &Cx) -> Div {
+        let c = self.colors;
+        let hint = format!("{}\n{}", unit.name, unit.description);
+        let title = stack()
+            .id("unit-title")
+            .flex_1()
+            .gap_1()
+            .child(
+                line()
+                    .gap_2()
+                    .child(icon(kind_icon(unit.kind), 17., c.accent))
+                    .child(truncate_identifier(strong(unit.name.clone(), 16., c.text)).flex_1()),
+            )
+            .when(!unit.description.is_empty(), |s| {
+                s.child(
+                    text(unit.description.clone(), design::CONTROL_FONT_SIZE, c.muted).truncate(),
+                )
+            })
+            .tooltip(move |w, cx| unit_tooltip(hint.clone()).build(w, cx));
+        let (glyph, color, label) = if self.copied_unit.is_some() {
+            (
+                I::CircleCheck,
+                c.good,
+                self.t("已复制单元名", "Unit name copied"),
+            )
+        } else {
+            (
+                I::Copy,
+                c.muted,
+                self.t("复制完整单元名", "Copy full unit name"),
+            )
+        };
+        let copy = self
+            .button("copy-unit", "", None, Tone::Normal, cx, |s, _, cx| {
+                s.copy_unit(cx)
+            })
+            .w(px(design::CONTROL_HEIGHT))
+            .px_0()
+            .aria_label(label)
+            .aria_keyshortcuts("Ctrl+C")
+            // Keep the primary action first when tabbing from search.
+            .when(self.confirmation.is_none(), |s| s.tab_index(1))
+            .tooltip(move |w, cx| Tooltip::new(format!("{label} · Ctrl+C")).build(w, cx))
+            .child(icon(glyph, 16., color));
+        line().gap_2().child(title).child(copy)
+    }
+
     fn inspector(&self, width: f32, cx: &Cx) -> Div {
         let c = self.colors;
         let mut panel = self.frame().w(px(width)).flex_shrink_0();
@@ -939,7 +988,6 @@ impl Desktop {
             body = body.child(self.notice(self.warning.clone(), c.warn));
         }
         if let Some(unit) = self.selected_unit() {
-            let hint = format!("{}\n{}", unit.name, unit.description);
             // Keep the target and its actions in view when reading long dependency lists.
             panel = panel.child(
                 stack()
@@ -949,31 +997,7 @@ impl Desktop {
                     .py_3()
                     .border_b_1()
                     .border_color(c.line)
-                    .child(
-                        stack()
-                            .id("unit-title")
-                            .gap_1()
-                            .child(
-                                line()
-                                    .gap_2()
-                                    .child(icon(kind_icon(unit.kind), 17., c.accent))
-                                    .child(
-                                        truncate_identifier(strong(unit.name.clone(), 16., c.text))
-                                            .flex_1(),
-                                    ),
-                            )
-                            .when(!unit.description.is_empty(), |s| {
-                                s.child(
-                                    text(
-                                        unit.description.clone(),
-                                        design::CONTROL_FONT_SIZE,
-                                        c.muted,
-                                    )
-                                    .truncate(),
-                                )
-                            })
-                            .tooltip(move |w, cx| unit_tooltip(hint.clone()).build(w, cx)),
-                    )
+                    .child(self.unit_title(unit, cx))
                     .child(self.commands(unit, cx)),
             );
             body = body.child(self.summary(unit)).child(self.properties(unit));

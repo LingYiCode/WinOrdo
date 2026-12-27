@@ -226,6 +226,7 @@ struct Desktop {
     units: Vec<Unit>,
     results: Results,
     selected: Option<usize>,
+    copied_unit: Option<gpui::Task<()>>,
     hot_button: Option<&'static str>,
     scroll: UniformListScrollHandle,
     detail_scroll: gpui::ScrollHandle,
@@ -283,6 +284,7 @@ impl Desktop {
             units: Vec::new(),
             results: Results::default(),
             selected: None,
+            copied_unit: None,
             hot_button: None,
             scroll: UniformListScrollHandle::new(),
             detail_scroll: gpui::ScrollHandle::new(),
@@ -365,11 +367,32 @@ impl Desktop {
         self.selected.and_then(|idx| self.units.get(idx))
     }
 
+    fn copy_unit(&mut self, cx: &mut Cx) {
+        let Some(unit) = self.selected_unit() else {
+            return;
+        };
+        if self.confirmation.is_some() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(unit.name.clone()));
+        // Replacing the task restarts the checkmark without touching operation feedback.
+        let wait = cx.background_executor().timer(Duration::from_millis(1600));
+        self.copied_unit = Some(cx.spawn(async move |weak, cx| {
+            wait.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.copied_unit = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn select(&mut self, next: Option<usize>, cx: &mut Cx) {
         if self.selected == next {
             return;
         }
         self.selected = next;
+        self.copied_unit = None;
         self.detail_generation += 1;
         self.detail_scroll.set_offset(Default::default());
         self.detail = None;
@@ -520,6 +543,12 @@ impl Desktop {
             return;
         }
         match key.key.as_str() {
+            "c" if key.modifiers == gpui::Modifiers::control()
+                && !e.is_held
+                && !self.search.focus_handle(cx).is_focused(window) =>
+            {
+                self.copy_unit(cx);
+            }
             "f" if key.modifiers.control => self.search.update(cx, |input, cx| {
                 input.focus(window, cx);
                 input.select_all(window, cx);

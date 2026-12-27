@@ -187,7 +187,7 @@ long_unit="00-worker@$(printf 'W%.0s' {1..235})24.service"
 WINORDO_TEST_ALPHA="$long_unit" open_window --user --services
 xdotool windowsize "$wid" 752 380 mousemove --window "$wid" 5 5
 wait_for_call "--user show $long_unit" 1
-python3 - "$wid" <<'PY'
+python3 - "$wid" "$long_unit" <<'PY'
 import ctypes as c
 import subprocess, sys, time
 
@@ -214,6 +214,34 @@ def body(*keys, region=(156, 80, 440, 220)):
 def changed(a, b):
     return sum(x != y for x, y in zip(a, b)) > len(a) // 20
 
+# Request the clipboard on an unmapped child of the fixture window, without xclip.
+receiver = c.c_ulong(x11.XCreateSimpleWindow(display, c.c_ulong(wid), 0, 0, 1, 1, 0, 0, 0))
+clipboard, utf8 = (c.c_ulong(x11.XInternAtom(display, name, 0)) for name in (b"CLIPBOARD", b"UTF8_STRING"))
+
+def copied_text():
+    x11.XConvertSelection(display, clipboard, utf8, clipboard, receiver, 0)
+    for _ in range(40):
+        kind, count, remaining = c.c_ulong(), c.c_ulong(), c.c_ulong()
+        bits, data = c.c_int(), c.c_void_p()
+        x11.XGetWindowProperty(display, receiver, clipboard, 0, 1024, 1, utf8,
+                               c.byref(kind), c.byref(bits), c.byref(count), c.byref(remaining), c.byref(data))
+        if data:
+            try:
+                assert kind.value == utf8.value and bits.value == 8 and not remaining.value
+                return c.string_at(data, count.value).decode()
+            finally:
+                x11.XFree(data)
+        time.sleep(0.025)
+    raise AssertionError("No UTF-8 clipboard response")
+
+name = sys.argv[2]
+copy_icon = (693, 170, 24, 24)
+idle = body(region=copy_icon)
+assert changed(idle, body("ctrl+c", region=copy_icon)), "No copy feedback"
+assert copied_text() == name, "Ctrl+C copied a shortened unit name"
+body("ctrl+f", "2", "4", "ctrl+f", "ctrl+c", "Escape")
+assert copied_text() == "24", "Ctrl+C did not preserve the search selection"
+
 # Only the right-hand properties below the fixed action row. This fixture
 # spans several pages, so End must go farther than a single Page Down.
 properties = (394, 262, 252, 68)
@@ -224,11 +252,14 @@ last = body("End", region=properties)
 assert changed(page, last), "End did not advance past the first page of properties"
 assert not changed(last, body("Page_Down", region=properties)), "End did not reach the last property"
 assert not changed(summary, body("Home", region=properties)), "Home did not restore the unit summary"
+assert not changed(idle, body(region=copy_icon)), "Copy feedback did not expire"
 
 preview = ("ctrl+f", "Tab", "Tab", "Return")  # Enable
 initial = body()
 top = body(*preview)
 assert changed(initial, top), "Confirmation did not open"
+body("ctrl+c")
+assert copied_text() == "24", "Confirmation captured the copy shortcut"
 bottom = body("Page_Down")
 assert changed(top, bottom), "Long confirmation did not scroll"
 assert not changed(top, body("Page_Up")), "Page Up did not restore the scope"
@@ -236,6 +267,10 @@ assert not changed(bottom, body("End")), "End did not reveal the permissions"
 assert not changed(initial, body("Return")), "Enter did not cancel after scrolling"
 assert not changed(top, body(*preview)), "Reopened confirmation kept a stale offset"
 assert not changed(initial, body("Escape")), "Escape did not close the confirmation"
+subprocess.run(["xdotool", "mousemove", "--window", str(wid), "705", "182", "click", "1",
+                "mousemove", "--window", str(wid), "5", "5"], check=True)
+assert changed(idle, body(region=copy_icon)), "Copy button did not show feedback"
+assert copied_text() == name, "Copy button did not use the full unit name"
 x11.XCloseDisplay(display)
 PY
 close_window
