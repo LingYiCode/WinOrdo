@@ -9,6 +9,7 @@ use gpui_kit::component::{
     scroll::Scrollbar,
     tooltip::Tooltip,
 };
+use std::borrow::Cow;
 use winordo::analysis::Issue;
 
 const STATE_WIDTH: f32 = 84.;
@@ -49,6 +50,54 @@ fn startup_context(
         context.push_str(field);
     }
     (!context.is_empty()).then_some(context)
+}
+
+// Share the displayed badge and evidence with search. General advice about
+// checking installations or changing settings is not evidence for a match.
+fn finding_fields<'a>(
+    finding: &'a Finding,
+    data: &Inventory,
+    directory: &graph::Directory,
+    en: bool,
+) -> (&'static str, Cow<'a, str>) {
+    let t = |zh, english| if en { english } else { zh };
+    match &finding.issue {
+        Issue::MissingFile(path) => (t("疑似残留", "Missing file"), Cow::Borrowed(path)),
+        Issue::Duplicate(name) => (t("疑似重复", "Potential duplicate"), Cow::Borrowed(name)),
+        Issue::Frequent(n) => (
+            t("频繁运行", "Frequent"),
+            format!("{n} {}", t("次启动 / 近一小时", "starts in the last hour")).into(),
+        ),
+        Issue::ServiceFailure {
+            at,
+            event_id,
+            count,
+        } => (
+            t("服务异常", "Service failure"),
+            format!(
+                "{count} {} · {} · SCM {event_id}",
+                t("次 / 近 24 小时", "in 24 h"),
+                timestamp(Some(*at), "%H:%M:%S"),
+            )
+            .into(),
+        ),
+        Issue::ThirdPartyAuto => (
+            t("第三方自启", "Auto-start"),
+            startup_context(finding, data, directory)
+                .unwrap_or_default()
+                .into(),
+        ),
+    }
+}
+
+fn finding_search_text(
+    finding: &Finding,
+    data: &Inventory,
+    directory: &graph::Directory,
+    en: bool,
+) -> String {
+    let (label, evidence) = finding_fields(finding, data, directory, en);
+    format!("{} {label} {evidence}", finding.target.name()).to_lowercase()
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -290,14 +339,11 @@ impl Shell {
         }
         if self.page == Page::Optimizer {
             for (i, item) in self.index.findings.iter().enumerate() {
-                let mut text = String::new();
-                if !q.is_empty() {
-                    text = item.target.name().to_lowercase();
-                    if let Some(context) = startup_context(item, d, &self.index.directory) {
-                        text.push(' ');
-                        text.push_str(&context.to_lowercase());
-                    }
-                }
+                let text = if q.is_empty() {
+                    String::new()
+                } else {
+                    finding_search_text(item, d, &self.index.directory, self.en())
+                };
                 if !has(&text) {
                     continue;
                 }
@@ -1417,6 +1463,11 @@ impl Shell {
                     Target::Task(_) => Page::Tasks,
                 };
                 let (label, note, color) = self.issue(f);
+                let badge = if self.query.trim().is_empty() {
+                    text(label, design::CAPTION, color)
+                } else {
+                    c.matched_text(label.to_owned(), &self.query, design::CAPTION, color)
+                };
                 row = row
                     .role(gpui::Role::Button)
                     .aria_label(format!(
@@ -1445,7 +1496,7 @@ impl Shell {
                             )),
                     )
                     .child(
-                        text(label, design::CAPTION, color)
+                        badge
                             .whitespace_nowrap()
                             .flex_shrink_0()
                             .line_height(px(design::PILL_HEIGHT))
@@ -1486,17 +1537,12 @@ impl Shell {
 
     fn issue(&self, finding: &Finding) -> (&'static str, String, gpui::Hsla) {
         let c = self.c;
-        match &finding.issue {
-            Issue::ServiceFailure {
-                at,
-                event_id,
-                count,
-            } => (
-                self.t("服务异常", "Service failure"),
+        let (label, evidence) =
+            finding_fields(finding, &self.data, &self.index.directory, self.en());
+        let (note, color) = match &finding.issue {
+            Issue::ServiceFailure { .. } => (
                 format!(
-                    "{count} {} · {} · SCM {event_id} · {}",
-                    self.t("次 / 近 24 小时", "in 24 h"),
-                    timestamp(Some(*at), "%H:%M:%S"),
+                    "{evidence} · {}",
                     self.t(
                         "请检查事件和依赖，服务可能已恢复",
                         "Check logs and dependencies. It may have recovered."
@@ -1504,10 +1550,9 @@ impl Shell {
                 ),
                 c.bad,
             ),
-            Issue::MissingFile(path) => (
-                self.t("疑似残留", "Missing file"),
+            Issue::MissingFile(_) => (
                 format!(
-                    "{} · {path}",
+                    "{} · {evidence}",
                     self.t(
                         "文件未找到，先核对路径和软件安装状态",
                         "File not found. Check installation and path."
@@ -1515,21 +1560,19 @@ impl Shell {
                 ),
                 c.bad,
             ),
-            Issue::Frequent(n) => (
-                self.t("频繁运行", "Frequent"),
+            Issue::Frequent(_) => (
                 format!(
-                    "{n} {}",
+                    "{evidence}{}",
                     self.t(
-                        "次启动 / 近一小时，调整频率可能延误同步",
-                        "starts in the last hour. Lower frequency can delay sync."
+                        "，调整频率可能延误同步",
+                        ". Lower frequency can delay sync."
                     )
                 ),
                 c.warn,
             ),
-            Issue::Duplicate(name) => (
-                self.t("疑似重复", "Potential duplicate"),
+            Issue::Duplicate(_) => (
                 format!(
-                    "{} · {name}",
+                    "{} · {evidence}",
                     self.t(
                         "定义相似，停用前请核实用途",
                         "Compare purpose before disabling"
@@ -1538,17 +1581,19 @@ impl Shell {
                 c.warn,
             ),
             Issue::ThirdPartyAuto => (
-                self.t("第三方自启", "Auto-start"),
-                startup_context(finding, &self.data, &self.index.directory).unwrap_or_else(|| {
+                if evidence.is_empty() {
                     self.t(
                         "请核实服务用途和文件签名",
                         "Check service purpose and file signature.",
                     )
                     .into()
-                }),
+                } else {
+                    evidence.into_owned()
+                },
                 c.accent,
             ),
-        }
+        };
+        (label, note, color)
     }
 
     fn excluded_item(&self) -> Option<Div> {
@@ -2050,6 +2095,62 @@ mod tests {
             context("SyncSvc", Issue::MissingFile("missing.exe".into())),
             None
         );
+        let startup = Finding {
+            target: Target::Service("SyncSvc".into()),
+            issue: Issue::ThirdPartyAuto,
+        };
+        let text = finding_search_text(&startup, &data, &directory, true);
+        assert!(analysis::matches_query(
+            &text,
+            "auto-start syncsvc labs .exe"
+        ));
+        assert!(!analysis::matches_query(&text, "private"));
+    }
+
+    #[test]
+    fn optimizer_search_combines_names_badges_and_evidence_but_excludes_advice() {
+        let data = Inventory::default();
+        let directory = graph::Directory::default();
+        let text = |target, issue, en| {
+            finding_search_text(&Finding { target, issue }, &data, &directory, en)
+        };
+        let service = Target::Service("PrintSvc".into());
+        let task = Target::Task(r"\Daily\同步".into());
+        let missing = text(
+            service.clone(),
+            Issue::MissingFile(r"D:\Tools\旧版\Worker.EXE".into()),
+            true,
+        );
+        assert!(analysis::matches_query(
+            &missing,
+            "printsvc missing file 旧版 .exe"
+        ));
+        assert!(!analysis::matches_query(&missing, "installation"));
+        let duplicate = text(task.clone(), Issue::Duplicate(r"\备份\Sync".into()), false);
+        assert!(analysis::matches_query(
+            &duplicate,
+            r"daily 疑似重复 备份\sync"
+        ));
+        assert!(!analysis::matches_query(&duplicate, "停用"));
+        let frequent = text(task, Issue::Frequent(17), false);
+        assert!(analysis::matches_query(&frequent, "同步 频繁运行 17"));
+        assert!(!analysis::matches_query(&frequent, "延误"));
+        let at = 1_700_000_000;
+        let failure = text(
+            service,
+            Issue::ServiceFailure {
+                at,
+                event_id: 7031,
+                count: 8,
+            },
+            true,
+        );
+        let time = timestamp(Some(at), "%H:%M:%S");
+        assert!(analysis::matches_query(
+            &failure,
+            &format!("failure 8 scm 7031 {time}")
+        ));
+        assert!(!analysis::matches_query(&failure, "recovered"));
     }
 
     #[test]
