@@ -408,7 +408,7 @@ impl Shell {
             .flex_shrink_0()
             .p(px(inset))
             .gap(px(if self.short { 12. } else { 19. }))
-            .child(head)
+            .when(section != Section::About, |el| el.child(head))
             .child(inner);
         let id = self.preferences.sequence;
         let body = match self.preferences.change {

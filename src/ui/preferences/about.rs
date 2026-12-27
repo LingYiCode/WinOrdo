@@ -29,6 +29,17 @@ impl ReleaseCheck {
     }
 }
 
+fn available_label(state: &Updates, en: bool) -> Option<String> {
+    let version = state.available()?;
+    // A failed request retains the last known release, not its check time.
+    Some(match (en, state.failure.is_some()) {
+        (false, false) => format!("发现新版本 v{version}"),
+        (false, true) => format!("上次发现新版 v{version}"),
+        (true, false) => format!("v{version} is available"),
+        (true, true) => format!("Previously found v{version}"),
+    })
+}
+
 impl Shell {
     fn check_delay(&self) -> Option<Duration> {
         self.releases.settings.delay(
@@ -115,12 +126,7 @@ impl Shell {
                 c.accent,
             );
         }
-        if let Some(version) = state.available() {
-            let message = if self.en() {
-                format!("WinOrdo v{version} is available")
-            } else {
-                format!("发现新版本 v{version}")
-            };
+        if let Some(message) = available_label(state, self.en()) {
             return (message, I::ArrowDownToLine, c.accent);
         }
         if state.failure.is_some() {
@@ -177,7 +183,12 @@ impl Shell {
             .with_timezone(&Local)
             .format("%Y-%m-%d %H:%M:%S")
             .to_string();
-        format!("{}  {}", self.t("上次检查", "Last checked"), local)
+        let label = if state.failure.is_some() {
+            self.t("上次尝试", "Last attempt")
+        } else {
+            self.t("上次检查", "Last checked")
+        };
+        format!("{label}  {local}")
     }
 
     fn release_error(&self, error: Failure) -> &'static str {
@@ -264,7 +275,7 @@ impl Shell {
             .button(
                 "check-for-update",
                 action,
-                Some(I::RefreshCw),
+                None,
                 if new_version.is_some() {
                     Tone::Neutral
                 } else {
@@ -273,18 +284,17 @@ impl Shell {
                 cx,
                 |s, _, cx| s.check_release(true, cx),
             )
+            .w(px(if self.en() { 144. } else { 96. }))
             .aria_label(action)
             .focus_visible(move |v| v.border_color(c.text))
             .when(checking, |v| v.opacity(0.58).cursor_default())
             .map(|button| read_button(button, checking));
         let summary = line()
-            .gap_3()
+            .gap_2()
             .child(
                 line()
                     .justify_center()
-                    .size(px(38.))
-                    .rounded(px(12.))
-                    .bg(ink.alpha(0.1))
+                    .size(px(24.))
                     .flex_shrink_0()
                     .when(checking && !cx.reduce_motion(), |v| {
                         v.child(Spinner::new().small().color(ink))
@@ -295,13 +305,13 @@ impl Shell {
             )
             .child(
                 stack()
-                    .gap_1()
+                    .gap(px(2.))
                     .flex_1()
                     .min_w_0()
                     .child(strong(status, 15., c.text))
                     .child(text(self.check_message(), 12., c.muted)),
             )
-            .child(check)
+            // The release link must never appear under the pointer that started the check.
             .when_some(new_version, |v, version| {
                 let url = updates::release_url(version);
                 let label = self.t("查看新版", "View release");
@@ -316,11 +326,13 @@ impl Shell {
                     )
                     .role(Role::Button)
                     .aria_label(label)
+                    .focus_visible(move |v| v.border_color(c.text))
                     .focusable()
                     .tab_stop(true)
                     .map(reveal_on_focus),
                 )
-            });
+            })
+            .child(check);
         let hint = if !state.automatic {
             self.t(
                 "已关闭自动检查，仅在你点击时查询。",
@@ -338,34 +350,45 @@ impl Shell {
             )
         };
         stack()
-            .gap(px(if self.short { 8. } else { 14. }))
-            .p(px(if self.short { 11. } else { 18. }))
-            .rounded(px(13.))
+            .gap(px(if self.short { 7. } else { 14. }))
+            .px(px(if self.short { 11. } else { 18. }))
+            .py(px(if self.short { 8. } else { 16. }))
+            .rounded(px(design::RADIUS_PANEL))
             .border_1()
             .border_color(c.line)
             .flex_shrink_0()
             .child(summary)
             .when_some(state.failure.filter(|_| !checking), |v, error| {
-                v.child(text(self.release_error(error), 13., c.warn))
+                v.child(text(self.release_error(error), 13., c.warn).pl(px(32.)))
             })
             .when(self.releases.save_failed, |v| {
-                v.child(text(
-                    self.t(
-                        "更新设置或检查记录无法读写，请检查数据目录。",
-                        "Cannot read or save update preferences. Check your data folder.",
-                    ),
-                    12.,
-                    c.warn,
-                ))
+                v.child(
+                    text(
+                        self.t(
+                            "更新设置或检查记录无法读写，请检查数据目录。",
+                            "Cannot read or save update preferences. Check your data folder.",
+                        ),
+                        12.,
+                        c.warn,
+                    )
+                    .pl(px(32.)),
+                )
             })
             .child(self.divider())
             .child(
                 line()
-                    .gap_3()
+                    .gap_2()
+                    .child(
+                        line()
+                            .size(px(24.))
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon(I::Clock, 19., c.muted)),
+                    )
                     .child(
                         stack()
                             .flex_1()
-                            .gap_1()
+                            .gap(px(2.))
                             .child(strong(
                                 self.t("自动检查更新", "Check for updates automatically"),
                                 14.,
@@ -445,16 +468,18 @@ impl Shell {
         let notes = self.t("本版更新", "What's new");
         let heading = line()
             .gap_3()
-            .p(px(if self.short { 10. } else { 18. }))
-            .rounded(px(13.))
-            .bg(c.tint)
-            .child(navigation::brand_icon(if self.short { 48. } else { 62. }))
+            .flex_shrink_0()
+            .child(navigation::brand_icon(if self.short { 48. } else { 56. }))
             .child(
                 stack()
-                    .gap_1()
+                    .gap(px(2.))
                     .flex_1()
                     .min_w_0()
-                    .child(strong(self.t("WinOrdo · 时序", "WinOrdo"), 22., c.text))
+                    .child(strong(
+                        self.t("关于 WinOrdo · 时序", "About WinOrdo"),
+                        if self.short { 20. } else { 22. },
+                        c.text,
+                    ))
                     .child(text(
                         format!("v{VERSION}  ·  Windows x64  ·  {elevation}"),
                         13.,
@@ -542,5 +567,33 @@ impl Shell {
             .when(!self.short, |v| {
                 v.child(text("© 2026 WinOrdo contributors", 12., c.subtle))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_recheck_labels_the_available_version_as_previously_found() {
+        let mut newer = CURRENT.clone();
+        newer.patch += 1;
+        let mut state = Updates::default();
+        state.record(10, Ok(newer.clone()));
+        assert_eq!(
+            available_label(&state, true),
+            Some(format!("v{newer} is available"))
+        );
+        state.record(20, Err(Failure::Network));
+        assert_eq!(
+            available_label(&state, true),
+            Some(format!("Previously found v{newer}"))
+        );
+        assert_eq!(
+            available_label(&state, false),
+            Some(format!("上次发现新版 v{newer}"))
+        );
+        state.record(30, Ok(CURRENT.clone()));
+        assert_eq!(available_label(&state, false), None);
     }
 }

@@ -361,9 +361,9 @@ public static class WinOrdoSearchTest {
         string prefs=System.IO.Path.Combine(data,"interface.toml");
         string updates=System.IO.Path.Combine(data,"updates.toml");
         Key(child,35); // End opens About.
-        Click(child,(int)(817*dpi),(int)(373*dpi));
+        Click(child,(int)(817*dpi),(int)(305*dpi));
         ExpectFile(updates,"automatic = true");
-        Click(child,(int)(817*dpi),(int)(373*dpi));
+        Click(child,(int)(817*dpi),(int)(305*dpi));
         ExpectFile(updates,"automatic = false");
         Key(child,36);
         Click(child,(int)(91*dpi),(int)(260*dpi));
@@ -530,7 +530,7 @@ public static class WinOrdoSearchTest {
         if (Region(child,184,259,7,20,countBlue:true)<20*dpi*0.75)
             throw new Exception("Settings scrollbar overlaps the About focus border.");
 
-        Click(child,area.W-(int)(92*dpi),(int)(235*dpi)); // Local release notes
+        Click(child,area.W-(int)(92*dpi),(int)(185*dpi)); // Local release notes
         Func<long> title = () => Region(child,145,47,148,24);
         Func<long> paragraph = () => Region(child,111,98,272,33);
         long heading=title(), first=paragraph();
