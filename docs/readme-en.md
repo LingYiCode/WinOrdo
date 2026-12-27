@@ -64,6 +64,8 @@ You can find a service even if you only know the app icon. Drop a desktop shortc
 
 Linux packages are built on Ubuntu 24.04. The desktop uses X11 or Wayland and Vulkan. Select the system or user manager, filter units, inspect dependencies and timer schedules, then confirm any changes. WinOrdo runs with your existing permissions. Settings are stored under `$XDG_CONFIG_HOME/winordo` or `~/.config/winordo`. The original v0.2.5 tag and GitHub’s automatic source downloads refer to the Windows build.
 
+**Linux test builds from `main`** include controls that are unavailable in the v0.2.5 packages. Press `Ctrl+F` to focus search and select the current query. To copy the full unit name, click the [copy button](../assets/systemd-units.png) or press `Ctrl+C` outside search. In search, `Ctrl+C` copies the selected text. Click the version at the bottom right or press `Ctrl+9` to open the [local About window](../assets/systemd-about.png). It makes no network requests. Press `Esc` to return to the previous control or resume typing at the same position.
+
 [Windows SHA-256](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [Quick start in Chinese and English](quickstart.txt) · [Test results and limitations (Chinese)](verification.md)
 
 **Windows source builds** include **Settings → About** (`Ctrl+9`). Automatic checks start one minute after the welcome tour and run daily. You can turn them off during the tour or in About. WinOrdo checks the latest stable release on GitHub without uploading your inventory or installing updates. The published v0.2.5 Windows packages do not include this feature.
