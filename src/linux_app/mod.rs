@@ -194,6 +194,19 @@ impl Results {
         }
         result
     }
+
+    fn refreshed_row(&self, units: &[Unit], selected: Option<(&str, usize)>) -> Option<usize> {
+        let last = self.rows.len().checked_sub(1)?;
+        let Some((name, row)) = selected else {
+            return Some(0);
+        };
+        Some(
+            self.rows
+                .iter()
+                .position(|&i| units[i].name == name)
+                .unwrap_or(row.min(last)),
+        )
+    }
 }
 
 fn property_reading_key(key: &gpui::Keystroke, editing: bool) -> bool {
@@ -416,32 +429,32 @@ impl Desktop {
                 if this.generation != generation {
                     return;
                 }
-                let selected = this.selected_unit().map(|unit| unit.name.clone());
-                this.select(None, cx);
                 this.loading = false;
-                match result {
+                let units = match result {
                     Ok(data) => {
-                        this.units = data.units;
                         this.warning = data.warnings.join("\n");
                         this.updated = Some(chrono::Local::now().timestamp());
+                        data.units
                     }
                     Err(error) => {
-                        this.units.clear();
                         this.warning = format!("{error:#}");
                         this.updated = None;
+                        Vec::new()
                     }
+                };
+                let results = Results::matching(&units, &this.filter);
+                let selected = this.selected.and_then(|index| {
+                    let row = this.results.rows.iter().position(|&i| i == index)?;
+                    Some((this.units.get(index)?.name.as_str(), row))
+                });
+                let row = results.refreshed_row(&units, selected);
+                this.select(None, cx);
+                this.units = units;
+                this.results = results;
+                if let Some(row) = row {
+                    this.select(Some(this.results.rows[row]), cx);
+                    this.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
                 }
-                this.results = Results::matching(&this.units, &this.filter);
-                let row = selected
-                    .and_then(|name| {
-                        this.results
-                            .rows
-                            .iter()
-                            .position(|&i| this.units[i].name == name)
-                    })
-                    .unwrap_or(0);
-                this.select(this.results.rows.get(row).copied(), cx);
-                this.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
                 cx.notify();
             });
         })
@@ -634,6 +647,28 @@ mod tests {
             last: None,
             triggers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn refresh_keeps_the_unit_or_the_nearest_filtered_row() {
+        let units = [
+            example("a.service", Kind::Service, "failed"),
+            example("b.service", Kind::Service, "active"),
+            example("c.service", Kind::Service, "failed"),
+            example("d.service", Kind::Service, "failed"),
+        ];
+        let filter = Filter {
+            failed: true,
+            ..Filter::default()
+        };
+        let results = Results::matching(&units, &filter);
+        let refresh = |name, row| results.refreshed_row(&units, Some((name, row)));
+        assert_eq!(refresh("c.service", 2), Some(1));
+        assert_eq!(refresh("b.service", 1), Some(1));
+        assert_eq!(refresh("gone.service", 3), Some(2));
+        assert_eq!(results.refreshed_row(&units, None), Some(0));
+        let empty = Results::default();
+        assert_eq!(empty.refreshed_row(&[], Some(("a.service", 0))), None);
     }
 
     #[test]
