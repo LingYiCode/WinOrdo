@@ -103,6 +103,25 @@ fn has_snapshot_source(data: &Inventory) -> bool {
             .any(|t| t.enabled.is_some() && t.xml.is_some())
 }
 
+fn welcome_heading(label: &'static str, short: bool, c: Colors) -> Div {
+    let (heading, badge, glyph) = if short {
+        (line().gap_2(), 36., 22.)
+    } else {
+        (stack().items_center().gap_3(), 62., 32.)
+    };
+    heading
+        .flex_shrink_0()
+        .child(
+            line()
+                .size(px(badge))
+                .justify_center()
+                .rounded(px(badge * 0.3))
+                .bg(c.tint)
+                .child(Page::History.page_icon(true, glyph, c.accent)),
+        )
+        .child(strong(label, 19., c.text))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RestoreState {
     Matches,
@@ -490,6 +509,7 @@ impl Shell {
     pub(super) fn history_welcome(&self, cx: &Cx) -> Div {
         let c = self.c;
         let links = line()
+            .flex_shrink_0()
             .gap_3()
             .child(self.snapshot_button(
                 "choose-service",
@@ -509,39 +529,38 @@ impl Shell {
             ));
         stack()
             .flex_1()
+            .px_4()
             .items_center()
             .justify_center()
-            .gap_3()
-            .child(
-                line()
-                    .size(px(62.))
-                    .justify_center()
-                    .rounded(px(19.))
-                    .bg(c.tint)
-                    .child(Page::History.page_icon(true, 32., c.accent)),
-            )
-            .child(strong(
+            .gap(px(if self.short { 8. } else { 12. }))
+            .child(welcome_heading(
                 self.t("还没有配置快照", "No snapshots yet"),
-                19.,
-                c.text,
+                self.short,
+                c,
             ))
-            .child(text(
-                self.t(
-                    "选择服务或计划任务，在详情中保存配置快照。",
-                    "Select a service or scheduled task and save a snapshot from its details.",
-                ),
-                14.,
-                c.muted,
-            ))
-            .child(text(
-                self.t(
-                    "执行修改前，时序也会自动备份相关配置。",
-                    "WinOrdo also backs up the relevant settings before you apply changes.",
-                ),
-                13.,
-                c.muted,
-            ))
-            .child(links.mt_2())
+            .child(
+                text(
+                    self.t(
+                        "在服务或计划任务的详情中保存第一份快照。",
+                        "Save a snapshot from the details of a service or scheduled task.",
+                    ),
+                    14.,
+                    c.muted,
+                )
+                .text_center(),
+            )
+            .child(
+                text(
+                    self.t(
+                        "执行修改前，时序也会自动备份相关配置。",
+                        "WinOrdo also saves a snapshot before applying changes.",
+                    ),
+                    13.,
+                    c.muted,
+                )
+                .text_center(),
+            )
+            .child(links.mt(px(if self.short { 4. } else { 8. })))
     }
 
     pub(super) fn xml_diff(&self, old: &str, new: &str) -> Div {
@@ -940,6 +959,23 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_snapshot_pages_keep_the_icon_beside_the_heading_to_make_room_for_actions() {
+        use gpui::FlexDirection::{Column, Row};
+        for (width, height, direction) in
+            [(780., 370., Row), (805., 396., Row), (1260., 826., Column)]
+        {
+            let layout = design::layout(width, height, true);
+            let mut heading = welcome_heading(
+                "No snapshots yet",
+                layout.short,
+                design::palette(false, Accent::Azure),
+            );
+            assert_eq!(heading.style().flex_direction, Some(direction));
+            assert_eq!(heading.style().flex_shrink, Some(0.));
+        }
+    }
 
     #[test]
     fn only_matched_or_blocked_single_snapshots_disable_restore_review() {

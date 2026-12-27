@@ -95,7 +95,7 @@ impl Page {
                 "Links",
                 "Timeline",
                 "Optimizer",
-                "Backups",
+                Self::History.label(true),
                 "Settings",
                 "Search",
             ]
@@ -529,6 +529,14 @@ impl Shell {
 mod tests {
     use super::*;
     use gpui::AssetSource;
+
+    #[test]
+    fn compact_snapshot_navigation_matches_the_english_page_title() {
+        assert_eq!(
+            Page::History.tab_label(true, true),
+            Page::History.label(true)
+        );
+    }
 
     #[test]
     fn narrow_tabs_share_space_regardless_of_caption_or_selection() {
