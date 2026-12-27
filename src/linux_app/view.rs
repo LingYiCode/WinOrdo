@@ -82,6 +82,25 @@ fn kind_icon(kind: Kind) -> I {
     }
 }
 
+// Render in Tab order. Stop must never replace Start under the pointer after a refresh.
+fn unit_actions(active: &str, enabled: &str) -> Vec<Action> {
+    let running = matches!(active, "active" | "activating" | "reloading");
+    let mut actions = vec![if running {
+        Action::Restart
+    } else {
+        Action::Start
+    }];
+    match enabled {
+        "enabled" => actions.push(Action::Disable),
+        "disabled" => actions.push(Action::Enable),
+        _ => {}
+    }
+    if running {
+        actions.push(Action::Stop);
+    }
+    actions
+}
+
 fn clipped_unit_name<'a>(
     name: &'a str,
     width: gpui::Pixels,
@@ -690,28 +709,25 @@ impl Desktop {
     }
 
     fn commands(&self, unit: &Unit, cx: &Cx) -> Div {
-        let mut toolbar = line().gap(px(6.)).flex_shrink_0();
         if unit.name.ends_with("@.service")
             || unit.name.ends_with("@.timer")
             || matches!(unit.enabled.as_str(), "alias" | "masked" | "masked-runtime")
             || !matches!(unit.load.as_str(), "loaded" | "unloaded")
         {
-            return toolbar.child(text(
+            return line().flex_shrink_0().child(text(
                 self.t("此单元仅供查看", "Read-only unit"),
                 design::BODY,
                 self.colors.subtle,
             ));
         }
-        let active = matches!(unit.active.as_str(), "active" | "activating" | "reloading");
-        let mut actions = vec![if active { Action::Stop } else { Action::Start }];
-        if active {
-            actions.push(Action::Restart);
-        }
-        match unit.enabled.as_str() {
-            "enabled" => actions.push(Action::Disable),
-            "disabled" => actions.push(Action::Enable),
-            _ => {}
-        }
+        let actions = unit_actions(&unit.active, &unit.enabled);
+        // A lone Start occupies the same left slot as Restart in a full row.
+        let mut toolbar = div()
+            .grid()
+            .grid_cols(if actions.len() == 2 { 2 } else { 3 })
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(design::BUTTON_GAP));
         for action in actions {
             let (id, icon) = match action {
                 Action::Start => ("start", I::CirclePlay),
@@ -1413,6 +1429,20 @@ impl Render for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_keep_stop_last_and_start_or_restart_first() {
+        use Action::{Disable, Enable, Restart, Start, Stop};
+        assert_eq!(unit_actions("inactive", "disabled"), [Start, Enable]);
+        assert_eq!(unit_actions("failed", "enabled"), [Start, Disable]);
+        assert_eq!(unit_actions("inactive", "static"), [Start]);
+        assert_eq!(unit_actions("active", "enabled"), [Restart, Disable, Stop]);
+        assert_eq!(
+            unit_actions("activating", "disabled"),
+            [Restart, Enable, Stop]
+        );
+        assert_eq!(unit_actions("reloading", "static"), [Restart, Stop]);
+    }
 
     #[test]
     fn disabled_buttons_report_unavailable_without_losing_scope_selection() {

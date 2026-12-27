@@ -158,7 +158,7 @@ mkdir -p "$XDG_CONFIG_HOME/winordo"
 printf 'language = "zh"\ntheme = "dark"\n' > "$XDG_CONFIG_HOME/winordo/config.toml"
 open_window --user --timers
 wait_for_call '--user show demo.timer' 1
-click_at 498 230
+click_at 738 230  # Stop is the rightmost action on the active timer.
 xdotool key F5 Escape
 sleep 0.4
 [[ $(grep -c '^--user list-units ' "$WINORDO_TEST_LOG") == 2 ]]
