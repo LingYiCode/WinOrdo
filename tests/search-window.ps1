@@ -369,6 +369,12 @@ public static class WinOrdoSearchTest {
         Click(child,(int)(91*dpi),(int)(260*dpi));
         Func<long> preview = () => Region(child,260,328,180,40); // First sample row
         long initial=preview();
+        // A held Enter can outlive Quick Jump. Check only the offline preview.
+        Send(child,0x100,13,0x40000001);
+        Thread.Sleep(550);
+        long repeated=preview();
+        Send(child,0x101,13,1);
+        if(repeated!=initial) throw new Exception("Held Enter activated the settings preview.");
         Click(child,(int)(740*dpi),(int)(221*dpi));
         ExpectFile(prefs,"reduced_motion = true");
         if(initial==preview()) throw new Exception("The motion preview did not change.");
