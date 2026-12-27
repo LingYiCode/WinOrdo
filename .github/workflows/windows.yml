@@ -104,14 +104,20 @@ jobs:
           $reference = Join-Path $env:RUNNER_TEMP 'WinOrdo Portable'
           Expand-Archive -LiteralPath $archive -DestinationPath $reference
           $marker = Join-Path $app 'winordo-data\test.txt'
+          $readme = Join-Path $app 'README.txt'
           $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           foreach ($pass in 1, 2) {
-            $argsList = $silent + @('/SP-', '/NOICONS', ('/DIR="' + $app + '"'))
+            $argsList = $silent + @('/SP-', '/NOICONS')
+            if ($pass -eq 1) { $argsList += ('/DIR="' + $app + '"') }
             $process = Start-Process $package -ArgumentList $argsList -PassThru -Wait
             if ($process.ExitCode -ne 0) { throw "Setup pass $pass failed ($($process.ExitCode))." }
             if ($pass -eq 1) {
               New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
               [IO.File]::WriteAllText($marker, 'keep')
+              # The upgrade must restore this file in the original custom directory without /DIR.
+              Remove-Item -LiteralPath $readme -ErrorAction Stop
+            } elseif (-not (Test-Path -LiteralPath $readme -PathType Leaf)) {
+              throw 'Upgrade did not restore README.txt in the original installation directory.'
             }
             if ((Get-Content -LiteralPath $marker -Raw) -cne 'keep') { throw 'Upgrade changed user data.' }
           }
