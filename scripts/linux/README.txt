@@ -31,7 +31,14 @@ Use ./winordo for the portable build. Run winordo --help for all options.
   LICENSE or /usr/share/doc/winordo/copyright
   notices/THIRD-PARTY-NOTICES.txt
 
-对应源码及构建说明 / Corresponding source and build instructions
-  https://github.com/LingYiCode/WinOrdo/releases/download/v@VERSION@/WinOrdo-@VERSION@-linux-source.tar.gz
-  docs/linux.md
+本次构建的源码与校验值 / Source and checksums for this build
+请使用与本包同批提供的源码包和校验清单。测试版和正式版可能共用版本号。
+Use the source archive and checksum list supplied with this build.
+Test builds and releases can share a version number.
+  WinOrdo-@VERSION@-linux-source.tar.gz
+  SHA256SUMS-linux.txt
   Git @COMMIT@
+
+源码树与构建说明 / Source tree and build instructions
+  https://github.com/LingYiCode/WinOrdo/tree/@COMMIT@
+  https://github.com/LingYiCode/WinOrdo/blob/@COMMIT@/docs/linux.md

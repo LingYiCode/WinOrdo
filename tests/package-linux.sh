@@ -47,16 +47,28 @@ check_copy scripts/linux/winordo.desktop "$usr/share/applications/winordo.deskto
 grep -Fxq 'Exec=winordo' "$bundle/winordo.desktop"
 grep -Fxq 'Icon=winordo' "$bundle/winordo.desktop"
 check_copy "$bundle/README.txt" "$doc/README.txt"
-grep -Fq "$source_dir.tar.gz" "$doc/README.txt"
+grep -Fq "$portable.tar.gz" "$doc/README.txt"
+grep -Fq "$deb" "$doc/README.txt"
 grep -Fq "$depends" "$doc/README.txt"
 
 gzip -dc "$output/$source_dir.tar.gz" > "$work/source.tar"
-[[ $(git get-tar-commit-id < "$work/source.tar") == "$(git rev-parse HEAD)" ]]
+commit=$(git get-tar-commit-id < "$work/source.tar")
+[[ $commit == "$(git rev-parse HEAD)" ]]
+# Both READMEs are identical. Bind their references to the actual source archive.
+repo=https://github.com/LingYiCode/WinOrdo
+for reference in "$source_dir.tar.gz" "$sums" "Git $commit" \
+                 "$repo/tree/$commit" "$repo/blob/$commit/docs/linux.md"; do
+    grep -Fxq "  $reference" "$doc/README.txt"
+done
+if grep -Fq '/releases/download/' "$doc/README.txt"; then
+    echo "A version-only download link can point to a different build." >&2
+    exit 1
+fi
 tar -xf "$work/source.tar" -C "$work"
 src=$work/$source_dir
 for path in Cargo.toml Cargo.lock build.rs LICENSE \
             frontend/{build.js,publish.js,watch.js,design.ts,theme.css,generated.rs} assets/winordo.png \
-            docs/linux.md "docs/releases/v$version.md" scripts/package-linux.sh \
+            docs/linux.md "docs/releases/v$version.md" scripts/package-linux.sh scripts/linux/README.txt \
             tests/package-linux.sh tests/linux-window.sh tests/fixtures/systemctl; do
     cmp "$path" "$src/$path"
 done
