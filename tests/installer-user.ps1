@@ -15,7 +15,7 @@ $probe = {
         throw 'Expected the temporary standard user.'
     }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
-    if ($local -ne "$env:USERPROFILE\AppData\Local" -or (Split-Path $env:USERPROFILE -Leaf) -ne $env:USERNAME) {
+    if ($local -ne "$env:USERPROFILE\AppData\Local" -or (Split-Path $env:USERPROFILE -Leaf) -ne $identity.Name.Split('\')[-1]) {
         throw 'The standard user profile was not loaded.'
     }
     $setup = Join-Path $PSScriptRoot 'setup.exe'
@@ -25,10 +25,12 @@ $probe = {
     $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/NOICONS')
     $blocked = Join-Path $env:ProgramFiles "WinOrdo-$env:USERNAME"
     $log = Join-Path $local 'blocked-setup.log'
-    if (Test-Path -LiteralPath $blocked, $app, $key | Where-Object { $_ }) { throw 'Expected a clean profile and target.' }
-    $options = $silent + @('/DIR="' + $blocked + '"', '/LOG="' + $log + '"')
+    if ((Test-Path -LiteralPath $blocked) -or (Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $key)) {
+        throw 'Expected a clean profile and target.'
+    }
+    $options = $silent + @(('/DIR="' + $blocked + '"'), ('/LOG="' + $log + '"'))
     $result = Start-Process $setup -ArgumentList $options -Wait -PassThru
-    if ($result.ExitCode -eq 0 -or (Test-Path -LiteralPath $blocked) -or
+    if ($result.ExitCode -eq 0 -or (Test-Path -LiteralPath $blocked) -or (Test-Path -LiteralPath $app) -or
         !(Select-String -LiteralPath $log -SimpleMatch "Cannot write to installation directory: $blocked" -Quiet)) {
         throw 'Setup did not reject the protected destination before installation.'
     }
@@ -84,6 +86,7 @@ try {
     # Leave the environment unset so Windows builds it from this profile, not the CI job.
     $start = [Diagnostics.ProcessStartInfo]::new("$PSHOME\pwsh.exe")
     $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
     $start.LoadUserProfile = $true
     $start.Domain = $env:COMPUTERNAME
     $start.UserName = $name
@@ -103,8 +106,8 @@ try {
     $password.Dispose()
     if ($account) {
         Remove-LocalUser -SID $account.SID
-        $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.SID.Value)' AND Special=FALSE"
-        if ($profile -and !$profile.Loaded) { Remove-CimInstance -InputObject $profile }
+        $tempProfile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.SID.Value)' AND Special=FALSE"
+        if ($tempProfile -and !$tempProfile.Loaded) { Remove-CimInstance -InputObject $tempProfile }
     }
     Remove-Item -LiteralPath $stage.FullName -Recurse -Force
 }
