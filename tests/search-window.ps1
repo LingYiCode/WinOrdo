@@ -623,6 +623,17 @@ public static class WinOrdoSearchTest {
                 Key(child,13); // Select the first page, Overview, without restoring the opener.
                 if (heading()!=home || quickFocused()) throw new Exception("Selecting a result did not transfer focus to Overview.");
 
+                // A space must reach the input without changing Enter's destination.
+                click(670,25);
+                Key(child,9);
+                if (selected(0) || !selected(1)) throw new Exception("Expected Services in Quick jump.");
+                Send(child,0x102,' ',1); // WM_CHAR
+                Thread.Sleep(250);
+                if (Region(child,280,98,90,18,true)!=1 || Region(child,656,98,20,18,true)!=0)
+                    throw new Exception("Quick jump did not receive the space.");
+                Key(child,13);
+                if (heading()!=services) throw new Exception("A space changed the Quick jump destination.");
+
                 click(255,73); // Calendar, month view
                 Func<long> date = () => Region(child,611,161,90,20);
                 long today = date();
@@ -961,7 +972,7 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $data 'frame-metrics.json'))) { throw 'Build with --features frame-metrics.' }
         [pscustomobject]@{ OverviewVisible=$true; AboutVisible=$true; NotesPaging=$true; ProjectLinks=6; GuideTheme=$true; GuideMotion=$true }
     } elseif ($CheckShortcuts) {
-        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickSpace=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {
