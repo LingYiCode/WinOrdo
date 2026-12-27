@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::switch::Switch;
 
 impl Shell {
     pub(super) fn shortcut_panel(&self, head: Div, groups: Div, inset: f32) -> Div {
@@ -150,7 +151,7 @@ impl Shell {
         body
     }
 
-    pub(super) fn copy_data_path(&self, cx: &Cx) -> impl IntoElement {
+    fn copy_data_path(&self, cx: &Cx) -> impl IntoElement {
         self.button(
             "prefs-copy",
             self.t("复制路径", "Copy path"),
@@ -174,8 +175,51 @@ impl Shell {
         .map(reveal_on_focus)
     }
 
-    pub(super) fn data_pane(&self) -> Div {
+    fn startup_access(&self, cx: &Cx) -> Div {
         let c = self.c;
+        let label = self.t(
+            "启动时请求管理员权限",
+            "Request administrator access at startup",
+        );
+        let toggle = Switch::new("request-admin-on-start")
+            .checked(self.request_admin_on_start())
+            .color(c.primary)
+            .accessibility_label(label)
+            .on_change(cx.listener(|s, enabled: &bool, _, cx| {
+                s.set_request_admin_on_start(*enabled, cx);
+            }));
+        stack()
+            .flex_shrink_0()
+            .gap_1()
+            .child(
+                line()
+                    .gap_2()
+                    .child(strong(label, design::BODY, c.text).flex_1())
+                    .child(toggle),
+            )
+            .child(text(
+                self.t(
+                    "此设置仅适用于当前账户和程序位置。开启后，每次正常启动都会请求 Windows 授权。取消后仍以普通权限运行。",
+                    "When enabled, Windows asks on each normal launch of this copy for your account. Cancel to continue with standard access.",
+                ),
+                13.,
+                c.muted,
+            ))
+            .when(self.elevated() == Some(true), |group| {
+                group.child(text(
+                    self.t(
+                        "若使用了其他管理员账户，下次启动时取消 UAC，即可在原账户中更改此设置。",
+                        "Used another administrator account? Cancel UAC at the next launch to change this setting for the original account.",
+                    ),
+                    13.,
+                    c.muted,
+                ))
+            })
+    }
+
+    pub(super) fn data_pane(&self, cx: &Cx) -> Div {
+        let c = self.c;
+        let local = self.t("本地数据", "Local data");
         let mut files = stack()
             .id("data-files")
             .role(Role::List)
@@ -219,6 +263,20 @@ impl Shell {
             .w_full()
             .flex_shrink_0()
             .gap(px(if self.short { 9. } else { 14. }))
+            .child(self.startup_access(cx))
+            .child(self.divider())
+            .child(
+                line()
+                    .child(
+                        strong(local, 16., c.text)
+                            .id("data-heading")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(local),
+                    )
+                    .child(spacer())
+                    .child(self.copy_data_path(cx)),
+            )
             .child(
                 line()
                     .items_start()

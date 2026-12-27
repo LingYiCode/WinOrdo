@@ -20,6 +20,19 @@ fn clear_after(
 }
 
 impl Shell {
+    // Windows may have started this process under a different account.
+    // Its current access and the previous user's choice cannot tell us this preference.
+    pub(in crate::ui) fn request_admin_on_start(&self) -> bool {
+        self.preferences.admin_request(native::elevation::preferred)
+    }
+
+    pub(in crate::ui) fn set_request_admin_on_start(&mut self, enabled: bool, cx: &mut Cx) -> bool {
+        let result = self
+            .preferences
+            .save_admin_request(enabled, native::elevation::set_preferred);
+        self.saved_preference(result, cx)
+    }
+
     pub(in crate::ui) fn show_read_result(&mut self, success: bool, cx: &Cx) {
         let visible = self.page == Page::Settings && self.preferences.active == Section::Refresh;
         self.preferences.refreshed =

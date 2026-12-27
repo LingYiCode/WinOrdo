@@ -49,7 +49,7 @@ impl Section {
             Self::Motion => ("页面动效", "Page motion"),
             Self::Refresh => ("列表刷新", "List refresh"),
             Self::Keys => ("快捷键", "Shortcuts"),
-            Self::Data => ("本地数据", "Local data"),
+            Self::Data => ("权限与数据", "Access & data"),
             Self::About => ("关于", "About"),
         };
         if en { english } else { zh }
@@ -70,7 +70,10 @@ impl Section {
                 "键盘操作与首次使用引导",
                 "Keyboard controls and welcome tour",
             ),
-            Self::Data => ("配置文件、历史与快照", "Settings, history and snapshots"),
+            Self::Data => (
+                "本地数据、启动权限、管理员、UAC、配置文件、历史与快照",
+                "Local data, startup permissions, administrator, UAC, settings, history and snapshots",
+            ),
             Self::About => (
                 "检查更新、自动检查更新、版本、许可证和问题反馈",
                 "Check for updates, automatic updates, version, license and feedback",
@@ -192,6 +195,7 @@ pub(super) struct Panel {
     last_pointer: Option<Instant>,
     change: PaneChange,
     demo: bool,
+    admin_on_start: std::cell::OnceCell<bool>,
     saved: Option<gpui::Task<()>>,
     refreshed: Option<gpui::Task<()>>,
     by_keyboard: bool,
@@ -209,6 +213,22 @@ enum PaneChange {
 }
 
 impl Panel {
+    fn admin_request(&self, load: impl FnOnce() -> bool) -> bool {
+        *self.admin_on_start.get_or_init(load)
+    }
+
+    fn save_admin_request(
+        &mut self,
+        enabled: bool,
+        save: impl FnOnce(bool) -> Result<()>,
+    ) -> Result<()> {
+        if self.admin_on_start.get() != Some(&enabled) {
+            save(enabled)?;
+            self.admin_on_start = enabled.into();
+        }
+        Ok(())
+    }
+
     fn page_content(&self, key: &gpui::Keystroke) -> bool {
         !key.modifiers.modified()
             && matches!(key.key.as_str(), "pageup" | "pagedown")
@@ -579,7 +599,7 @@ impl Shell {
             Section::Motion => self.motion_pane(w, cx),
             Section::Refresh => self.refresh_pane(w, cx),
             Section::Keys => self.keys_pane(),
-            Section::Data => self.data_pane(),
+            Section::Data => self.data_pane(cx),
             Section::About => self.about_pane(cx),
         };
         let inset = if self.compact || self.short { 16. } else { 24. };
@@ -607,7 +627,8 @@ impl Shell {
             .child(strong(section.label(self.en()), 19., c.text))
             .child(spacer())
             .when(section == Section::Data, |v| {
-                v.child(self.copy_data_path(cx))
+                v.child(text(self.t("当前进程", "This session"), 13., c.muted))
+                    .child(pill(self.access_label(), c.muted))
             })
             .when(
                 section == Section::Motion && self.ui.reduced_motion.is_none(),
@@ -737,6 +758,24 @@ mod tests {
             assert_eq!(node.label(), Some("Refresh"));
             assert_eq!(node.is_disabled(), disabled);
         }
+    }
+
+    #[test]
+    fn startup_request_keeps_the_previous_choice_when_saving_fails() {
+        let mut panel = Panel::default();
+        let cached: fn() -> bool = || panic!("the account preference should be read only once");
+        assert!(!panel.admin_request(|| false));
+        assert!(!panel.admin_request(cached));
+        panel.save_admin_request(true, |_| Ok(())).unwrap();
+        assert!(panel.admin_request(cached));
+        assert!(
+            panel
+                .save_admin_request(false, |_| anyhow::bail!("read-only"))
+                .is_err()
+        );
+        assert!(panel.admin_request(cached));
+        panel.save_admin_request(false, |_| Ok(())).unwrap();
+        assert!(!panel.admin_request(cached));
     }
 
     #[test]

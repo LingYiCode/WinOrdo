@@ -592,13 +592,21 @@ impl Shell {
         (title, body)
     }
 
-    pub(super) fn about_pane(&self, cx: &Cx) -> Div {
-        let c = self.c;
-        let elevation = match self.releases.elevated {
+    pub(in crate::ui) fn elevated(&self) -> Option<bool> {
+        self.releases.elevated
+    }
+
+    pub(super) fn access_label(&self) -> &'static str {
+        match self.elevated() {
             Some(true) => self.t("管理员权限", "Administrator"),
             Some(false) => self.t("普通权限", "Standard user"),
             None => self.t("权限未知", "Unknown privileges"),
-        };
+        }
+    }
+
+    pub(super) fn about_pane(&self, cx: &Cx) -> Div {
+        let c = self.c;
+        let elevation = self.access_label();
         let notes = AboutControl::Notes.label(self.en());
         let heading = line()
             .gap_3()
