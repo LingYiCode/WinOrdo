@@ -23,6 +23,48 @@ fn service_view_labels(en: bool) -> [&'static str; 2] {
     }
 }
 
+fn event_identity<'a>(event: &'a Event, query: &str, en: bool) -> (Page, &'a str, &'a str) {
+    let label = event.label.as_str();
+    if label.is_empty() {
+        let unknown = if en { "Unknown target" } else { "未知目标" };
+        return (Page::Timeline, unknown, "");
+    }
+    if !event.task_log {
+        let name = match &event.target {
+            Some(Target::Service(name)) if !name.eq_ignore_ascii_case(label) => name.as_str(),
+            _ => "",
+        };
+        return (Page::Services, label, name);
+    }
+    let Some((_, name)) = label.rsplit_once('\\').filter(|(_, name)| !name.is_empty()) else {
+        return (Page::Tasks, label, "");
+    };
+    let split = label.len() - name.len();
+    // A single highlighted match crossing the folder boundary needs one line.
+    if query.contains('\\')
+        && winordo::interaction::inventory_highlights(label, query)
+            .iter()
+            .any(|hit| hit.start < split && hit.end > split)
+    {
+        return (Page::Tasks, label, "");
+    }
+    let folder = match &label[..split] {
+        "\\" if en => r"\ (Root folder)",
+        "\\" => r"\（根目录）",
+        folder => folder,
+    };
+    (Page::Tasks, name, folder)
+}
+
+fn event_path_tooltip(path: gpui::SharedString) -> Tooltip {
+    Tooltip::element(move |w, _| {
+        div()
+            .max_w((w.viewport_size().width - px(48.)).min(px(440.)))
+            .whitespace_normal()
+            .child(path.clone())
+    })
+}
+
 // Version metadata helps identify an auto-start entry. It is not a signature
 // check. Never display the service command line or its arguments here.
 fn startup_context(
@@ -1210,6 +1252,22 @@ impl Shell {
         .truncate()
     }
 
+    fn row_badge(&self, label: &'static str, color: gpui::Hsla) -> Div {
+        let badge = if self.query.trim().is_empty() {
+            text(label, design::CAPTION, color)
+        } else {
+            self.c
+                .matched_text(label.to_owned(), &self.query, design::CAPTION, color)
+        };
+        badge
+            .whitespace_nowrap()
+            .flex_shrink_0()
+            .line_height(px(design::PILL_HEIGHT))
+            .px(px(design::PILL_PADDING_X))
+            .rounded(px(design::RADIUS_CONTROL))
+            .bg(color.alpha(design::BADGE_STRENGTH))
+    }
+
     fn row(&self, i: usize, window: &mut Window, cx: &mut Cx) -> Stateful<Div> {
         let r = self.rows[i];
         let c = self.c;
@@ -1425,7 +1483,8 @@ impl Shell {
             Row::Event(j) => {
                 let e = &self.data.events[j];
                 let (label, color) = self.event_label(e);
-                let caption = if e.event_id == 0 {
+                let (page, title, context) = event_identity(e, &self.query, self.en());
+                let mut caption = if e.event_id == 0 {
                     self.t("任务属性", "Last-run property").into()
                 } else {
                     format!(
@@ -1434,26 +1493,49 @@ impl Shell {
                         e.event_id
                     )
                 };
-                let title = if e.label.is_empty() {
-                    self.t("未知目标", "Unknown target").into()
+                let stamp = timestamp(Some(e.at), "%m-%d  %H:%M:%S");
+                let source = caption.len();
+                if !context.is_empty() {
+                    caption.push_str(" · ");
+                    caption.push_str(context);
+                }
+                let full = if e.label.is_empty() { title } else { &e.label };
+                let heading = truncate_identifier(self.row_label(title.to_owned(), false, active))
+                    .id("event-title")
+                    .when(e.task_log && full.contains('\\'), |v| {
+                        let path = gpui::SharedString::from(full.to_owned());
+                        v.tooltip(move |w, cx| event_path_tooltip(path.clone()).build(w, cx))
+                    });
+                // The accessible task name already contains the parent folder.
+                let detail = if e.task_log {
+                    &caption[..source]
                 } else {
-                    e.label.clone()
+                    &caption
                 };
                 row = row
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{} · {full} · {label}", page.label(self.en())))
+                    .aria_description(format!("{stamp} · {detail}"))
                     .child(
-                        text(timestamp(Some(e.at), "%m-%d  %H:%M:%S"), 13., c.muted)
+                        c.matched_text(stamp, &self.query, 13., c.muted)
                             .font_features(design::tabular())
-                            .w(px(128.)),
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .w(px(110.)),
                     )
-                    .child(dot(color))
+                    .child(page.page_icon(
+                        active,
+                        design::NAV_ICON_SIZE,
+                        if active { c.accent } else { c.muted },
+                    ))
                     .child(
                         stack()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.row_label(title, false, active))
-                            .child(self.row_label(caption, true, active)),
+                            .child(heading)
+                            .child(truncate_identifier(self.row_label(caption, true, active))),
                     )
-                    .child(pill(label, color))
+                    .child(self.row_badge(label, color))
                     .child(icon(I::ChevronRight, 15., c.subtle));
             }
             Row::Issue(j) => {
@@ -1463,11 +1545,6 @@ impl Shell {
                     Target::Task(_) => Page::Tasks,
                 };
                 let (label, note, color) = self.issue(f);
-                let badge = if self.query.trim().is_empty() {
-                    text(label, design::CAPTION, color)
-                } else {
-                    c.matched_text(label.to_owned(), &self.query, design::CAPTION, color)
-                };
                 row = row
                     .role(gpui::Role::Button)
                     .aria_label(format!(
@@ -1495,15 +1572,7 @@ impl Shell {
                                 truncate_identifier,
                             )),
                     )
-                    .child(
-                        badge
-                            .whitespace_nowrap()
-                            .flex_shrink_0()
-                            .line_height(px(design::PILL_HEIGHT))
-                            .px(px(design::PILL_PADDING_X))
-                            .rounded(px(design::RADIUS_CONTROL))
-                            .bg(color.alpha(design::BADGE_STRENGTH)),
-                    )
+                    .child(self.row_badge(label, color))
                     .child(icon(I::ChevronRight, 15., c.subtle));
             }
             Row::History(j) => {
@@ -2046,6 +2115,54 @@ impl Shell {
 mod tests {
     use super::*;
     use winordo::usage::TimeSpan;
+
+    #[test]
+    fn timeline_preserves_task_suffixes_and_cross_folder_matches() {
+        let mut event = Event {
+            at: 0,
+            label: r"\应用\同步\Update".into(),
+            target: None,
+            task_log: true,
+            event_id: 0,
+            record_id: 0,
+            kind: EventKind::Other,
+            detail: String::new(),
+            instance: None,
+            process_id: None,
+            code: None,
+            image: None,
+        };
+        let (page, name, folder) = event_identity(&event, "同步 update", false);
+        assert_eq!(
+            (page, name, folder),
+            (Page::Tasks, "Update", r"\应用\同步\")
+        );
+        assert_eq!(format!("{folder}{name}"), event.label);
+        assert_eq!(
+            event_identity(&event, r"同步\up", true),
+            (Page::Tasks, event.label.as_str(), "")
+        );
+        event.event_id = 100;
+        event.label = r"\Update".into();
+        assert_eq!(
+            event_identity(&event, "", false),
+            (Page::Tasks, "Update", r"\（根目录）")
+        );
+        event.task_log = false;
+        event.event_id = 7036;
+        event.label = "Print service".into();
+        event.target = Some(Target::Service("Spooler".into()));
+        assert_eq!(
+            event_identity(&event, "", true),
+            (Page::Services, "Print service", "Spooler")
+        );
+        event.label.clear();
+        event.target = None;
+        assert_eq!(
+            event_identity(&event, "", true),
+            (Page::Timeline, "Unknown target", "")
+        );
+    }
 
     #[test]
     fn startup_findings_show_distinct_file_metadata_without_commands() {
