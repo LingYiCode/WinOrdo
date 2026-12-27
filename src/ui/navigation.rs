@@ -62,6 +62,17 @@ pub(super) fn brand_icon(side: f32) -> gpui::Img {
         .rounded(px(side * 0.24))
 }
 
+fn tab_target(stacked: bool) -> Div {
+    let target = stack().h_full().relative().justify_center().items_center();
+    if stacked {
+        // A zero flex basis keeps the hit areas and the recorded marker
+        // centers independent of caption length or selected font weight.
+        target.flex_1()
+    } else {
+        target.flex_shrink_0()
+    }
+}
+
 impl Page {
     pub(super) fn page_icon(self, filled: bool, size: f32, color: Hsla) -> Svg {
         svg()
@@ -212,7 +223,7 @@ impl Shell {
     fn tab(
         &self,
         page: Page,
-        icons_only: bool,
+        stacked: bool,
         window: &mut Window,
         cx: &mut Cx,
     ) -> impl IntoElement + use<> {
@@ -232,36 +243,44 @@ impl Shell {
         let label = page.tab_label(self.en(), self.compact);
         let title = page.label(self.en());
         let shortcut = page.shortcut();
-        let slot = line()
-            .gap(px(design::NAV_LABEL_GAP))
+        let slot = if stacked {
+            stack()
+                .w_full()
+                .h(px(40.))
+                .mb(px(design::NAV_INDICATOR_HEIGHT))
+                .px(px(design::NAV_ICON_PADDING_X))
+                .items_center()
+                .gap(px(1.))
+        } else {
+            line()
+                .gap(px(design::NAV_LABEL_GAP))
+                .px(px(if self.compact { 9. } else { 13. }))
+                .h(px(design::CONTROL_HEIGHT))
+        };
+        let ink = if active {
+            fg
+        } else {
+            c.muted.blend(c.text.alpha(hover))
+        };
+        let font = if stacked {
+            design::CAPTION
+        } else {
+            design::CONTROL_FONT_SIZE
+        };
+        let slot = slot
             .justify_center()
-            .px(px(if icons_only {
-                design::NAV_ICON_PADDING_X
-            } else if self.compact {
-                9.
-            } else {
-                13.
-            }))
-            .h(px(design::CONTROL_HEIGHT))
             .rounded(px(design::RADIUS_CONTROL))
             .bg(c.hover.alpha(hover))
             .child(page.page_icon(active, design::NAV_ICON_SIZE, fg))
-            .when(!icons_only, |el| {
-                el.child(
-                    text(
-                        label,
-                        design::CONTROL_FONT_SIZE,
-                        if active {
-                            fg
-                        } else {
-                            c.muted.blend(c.text.alpha(hover))
-                        },
-                    )
+            .child(
+                text(label, font, ink)
                     .whitespace_nowrap()
+                    .when(stacked, |el| {
+                        el.w_full().line_height(px(16.)).text_center().truncate()
+                    })
                     .when(active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD)),
-                )
-            });
-        stack()
+            );
+        tab_target(stacked)
             .id(("navigation", page as usize))
             .role(gpui::Role::Tab)
             .aria_label(title)
@@ -270,11 +289,6 @@ impl Shell {
             .focusable()
             .tab_stop(true)
             .focus_visible(move |v| v.bg(c.tint))
-            .h_full()
-            .flex_shrink_0()
-            .relative()
-            .justify_center()
-            .items_center()
             .cursor_pointer()
             .active(|s| s.opacity(0.7))
             .child(slot)
@@ -298,7 +312,7 @@ impl Shell {
 
     pub(super) fn navigation(
         &self,
-        tight: bool,
+        stacked: bool,
         window: &mut Window,
         cx: &mut Cx,
     ) -> impl IntoElement + use<> {
@@ -320,16 +334,11 @@ impl Shell {
             .border_b_1()
             .border_color(c.line);
         for page in NAV {
-            bar = bar.child(self.tab(page, tight && self.page.tab_page() != page, window, cx));
+            bar = bar.child(self.tab(page, stacked, window, cx));
         }
-        bar.child(spacer())
-            .child(div().h(px(17.)).w(px(1.)).mx_1().bg(c.line))
-            .child(self.tab(
-                Page::Settings,
-                tight || (self.compact && self.en()),
-                window,
-                cx,
-            ))
+        bar.when(!stacked, |bar| bar.child(spacer()))
+            .child(div().h(px(17.)).w(px(1.)).mx_1().flex_shrink_0().bg(c.line))
+            .child(self.tab(Page::Settings, stacked, window, cx))
     }
     fn arrow(&self, forward: bool, cx: &Cx) -> impl IntoElement + use<> {
         let enabled = self.visits.available(forward);
@@ -520,6 +529,24 @@ impl Shell {
 mod tests {
     use super::*;
     use gpui::AssetSource;
+
+    #[test]
+    fn narrow_tabs_share_space_regardless_of_caption_or_selection() {
+        for (width, en) in [(780., true), (805., true), (863., true), (752., false)] {
+            let layout = design::layout(width, 396., en);
+            for page in NAV.into_iter().chain([Page::Settings]) {
+                let label = page.tab_label(en, layout.compact);
+                assert!(!label.is_empty());
+                let mut target = tab_target(layout.collapse_labels).child(label);
+                assert_eq!(target.style().flex_grow, Some(1.));
+                assert_eq!(target.style().flex_basis, Some(gpui::relative(0.).into()));
+            }
+        }
+        for en in [false, true] {
+            let mut target = tab_target(design::layout(880., 590., en).collapse_labels);
+            assert_eq!(target.style().flex_shrink, Some(0.));
+        }
+    }
 
     #[test]
     fn every_page_loads_two_distinct_self_contained_navigation_icons() {
