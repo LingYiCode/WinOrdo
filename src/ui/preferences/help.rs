@@ -1,43 +1,95 @@
 use super::*;
 
 impl Shell {
+    pub(super) fn shortcut_panel(&self, head: Div, groups: Div, inset: f32) -> Div {
+        let scroll = &self.preferences.shortcuts;
+        stack()
+            .size_full()
+            .child(
+                head.flex_shrink_0()
+                    .px(px(inset))
+                    .pt(px(if self.short { 10. } else { inset }))
+                    .pb(px(7.))
+                    .child(text(
+                        self.t("翻阅", "Scroll"),
+                        design::CAPTION,
+                        self.c.muted,
+                    ))
+                    .child(Kbd::label("Page Up"))
+                    .child(Kbd::label("Page Down")),
+            )
+            .child(
+                stack()
+                    .relative()
+                    .flex_1()
+                    .child(
+                        stack()
+                            .id("shortcut-groups")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(scroll)
+                            .child(groups.px(px(inset)).pb(px(inset))),
+                    )
+                    .vertical_scrollbar(scroll),
+            )
+    }
+
     pub(super) fn keys_pane(&self) -> Div {
         let c = self.c;
-        let mut body = stack().flex_shrink_0().w_full().gap_4();
-        for (title, entries) in [
-            (
-                self.t("设置", "Settings"),
-                &[
-                    (self.t("切换分类", "Change category"), "↑ / ↓"),
-                    (
-                        self.t("切换动效或刷新间隔", "Select motion or interval"),
-                        "← / →",
-                    ),
-                    (
-                        self.t("切换预览或立即刷新", "Switch preview or refresh"),
-                        "Enter",
-                    ),
-                    (self.t("重新查看引导", "Replay tour"), "F1"),
-                ][..],
-            ),
+        let mut body = stack().flex_shrink_0().w_full().gap_3();
+        for (index, (title, entries)) in [
             (
                 self.t("全局导航", "Navigation"),
                 &[
-                    (self.t("快速跳转", "Quick jump"), "Ctrl + K"),
+                    (self.t("快速跳转", "Quick jump"), "Ctrl+K"),
                     (
                         self.t("搜索或筛选当前列表", "Search or filter list"),
-                        "Ctrl + F",
+                        "Ctrl+F",
                     ),
-                    (self.t("后退 / 前进", "Back / Forward"), "Alt + ← / →"),
+                    (self.t("后退 / 前进", "Back / Forward"), "Alt+← / Alt+→"),
+                    (self.t("打开设置", "Open settings"), "Ctrl+,"),
+                    (self.t("关于与更新", "About and updates"), "Ctrl+9"),
+                    (self.t("切换到指定页面", "Open a tab"), "Ctrl+1 … 8"),
                     (
-                        self.t("上一个 / 下一个页面", "Previous / Next tab"),
-                        "Ctrl + (Shift) Tab",
+                        self.t("下一个 / 上一个页面", "Next / Previous tab"),
+                        "Ctrl+Tab / Ctrl+Shift+Tab",
                     ),
-                    (self.t("切换到指定页面", "Open a tab"), "Ctrl + 1 … 8"),
-                    (self.t("打开设置", "Open settings"), "Ctrl + ,"),
-                    (self.t("关于与更新", "About and updates"), "Ctrl + 9"),
-                    (self.t("立即刷新", "Refresh now"), "F5"),
+                    (self.t("立即刷新", "Refresh now"), "F5 / Ctrl+R"),
                     (self.t("取消 / 清空搜索", "Cancel / Clear search"), "Esc"),
+                ][..],
+            ),
+            (
+                self.t("设置", "Settings"),
+                &[
+                    (
+                        self.t("上一个 / 下一个分类", "Previous / Next category"),
+                        "↑ / ↓",
+                    ),
+                    (
+                        self.t("首个 / 末个分类", "First / Last category"),
+                        "Home / End",
+                    ),
+                    (
+                        self.t("调整动效或刷新间隔", "Change motion or refresh interval"),
+                        "← / →",
+                    ),
+                    (
+                        self.t("页面动效 · 切换预览", "Page motion · Switch preview"),
+                        "Enter",
+                    ),
+                    (
+                        self.t("列表刷新 · 立即刷新", "List refresh · Refresh now"),
+                        "Enter",
+                    ),
+                    (
+                        self.t("关于 · 检查更新", "About · Check for updates"),
+                        "Enter",
+                    ),
+                    (
+                        self.t("有焦点时激活对应按钮", "Activate the focused button"),
+                        "Enter / Space",
+                    ),
+                    (self.t("重新查看引导", "Replay tour"), "F1"),
                 ],
             ),
             (
@@ -62,26 +114,35 @@ impl Shell {
                     (self.t("资源表逐点回看", "Step through usage"), "← / →"),
                     (
                         self.t("调整采样区间", "Adjust usage range"),
-                        "Shift + ← / →",
+                        "Shift+← / Shift+→",
                     ),
-                    (self.t("展开或收起分支", "Toggle branch"), "Ctrl + /"),
+                    (self.t("展开或收起分支", "Toggle branch"), "Ctrl+/"),
                     (
                         self.t("选择应用查看关联服务", "Find an app’s services"),
-                        "Ctrl + O",
+                        "Ctrl+O",
                     ),
-                    (self.t("新建计划任务", "New task"), "Ctrl + N"),
+                    (self.t("新建计划任务", "New task"), "Ctrl+N"),
                 ],
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut group = stack()
                 .flex_shrink_0()
-                .gap_1()
-                .child(strong(title, 14., c.accent))
+                .gap(px(if self.short { 2. } else { 3. }))
+                .child(
+                    strong(title, 14., c.accent)
+                        .id(("shortcut-heading", index))
+                        .role(Role::Heading)
+                        .aria_level(1)
+                        .aria_label(title),
+                )
                 .child(self.divider());
             for &(name, shortcut) in entries {
                 group = group.child(
                     line()
-                        .h(px(32.))
+                        .h(px(if self.short { 24. } else { 28. }))
                         .gap_2()
                         .child(text(name, 13., c.text))
                         .child(spacer())

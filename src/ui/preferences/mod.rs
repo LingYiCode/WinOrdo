@@ -147,6 +147,7 @@ impl SidebarLayout {
 pub(super) struct Panel {
     pub(super) active: Section,
     categories: ScrollHandle,
+    shortcuts: ScrollHandle,
     revealed_at_height: Option<Pixels>,
     hover: Option<Section>,
     sequence: usize,
@@ -170,6 +171,13 @@ enum PaneChange {
 }
 
 impl Panel {
+    fn page_shortcuts(&self, key: &gpui::Keystroke) -> bool {
+        self.active == Section::Keys
+            && !key.modifiers.modified()
+            && matches!(key.key.as_str(), "pageup" | "pagedown")
+            && scroll_dialog_body(&self.shortcuts, &key.key)
+    }
+
     pub(super) fn jumped_control_focused(&self, w: &Window) -> bool {
         self.about_jump
             .as_ref()
@@ -191,6 +199,9 @@ impl Panel {
     }
 
     fn select_at(&mut self, target: Section, within: bool, keyboard: bool, now: Instant) {
+        if target == Section::Keys {
+            self.shortcuts = ScrollHandle::new();
+        }
         self.revealed_at_height = None;
         self.about_jump = None;
         self.hover = None;
@@ -249,6 +260,9 @@ impl Shell {
             || self.search.focus_handle(cx).is_focused(w)
         {
             return false;
+        }
+        if self.preferences.page_shortcuts(key) {
+            return true;
         }
         let section = self.preferences.active;
         match key.key.as_str() {
@@ -524,13 +538,17 @@ impl Shell {
                     c.muted,
                 ))
             });
-        let panel = stack()
-            .w_full()
-            .flex_shrink_0()
-            .p(px(inset))
-            .gap(px(if self.short { 12. } else { 19. }))
-            .when(section != Section::About, |el| el.child(head))
-            .child(inner);
+        let panel = if section == Section::Keys {
+            self.shortcut_panel(head, inner, inset)
+        } else {
+            stack()
+                .w_full()
+                .flex_shrink_0()
+                .p(px(inset))
+                .gap(px(if self.short { 12. } else { 19. }))
+                .when(section != Section::About, |el| el.child(head))
+                .child(inner)
+        };
         let id = self.preferences.sequence;
         let body = match self.preferences.change {
             PaneChange::Pointer(direction) => panel
@@ -554,18 +572,42 @@ impl Shell {
             }
             PaneChange::Initial => panel.into_any_element(),
         };
-        let scroll = stack()
-            .id(("preference-content", section as usize))
-            .flex_1()
-            .overflow_y_scrollbar()
-            .child(body);
-        frame.child(stack().flex_1().overflow_hidden().child(scroll))
+        let content = if section == Section::Keys {
+            body
+        } else {
+            stack()
+                .id(("preference-content", section as usize))
+                .flex_1()
+                .overflow_y_scrollbar()
+                .child(body)
+                .into_any_element()
+        };
+        frame.child(stack().flex_1().overflow_hidden().child(content))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_pages_leave_category_navigation_and_other_sections_alone() {
+        let mut panel = Panel::default();
+        let page =
+            |panel: &Panel, name| panel.page_shortcuts(&gpui::Keystroke::parse(name).unwrap());
+        panel.select(Section::Keys, true, true);
+        for name in ["pageup", "pagedown"] {
+            assert!(page(&panel, name));
+        }
+        for name in ["up", "down", "home", "end", "shift-pagedown", "ctrl-f"] {
+            assert!(!page(&panel, name));
+        }
+        panel.shortcuts.set_offset(gpui::point(px(0.), px(-120.)));
+        panel.select(Section::About, true, true);
+        assert!(!page(&panel, "pagedown"));
+        panel.select(Section::Keys, true, false);
+        assert_eq!(panel.shortcuts.offset().y, px(0.));
+    }
 
     #[test]
     fn short_windows_fit_all_categories_and_the_tour_before_resorting_to_scroll() {
