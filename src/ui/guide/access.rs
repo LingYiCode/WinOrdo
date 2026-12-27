@@ -81,13 +81,13 @@ impl Shell {
         let title = self.t("以管理员身份启动？", "Start as administrator?");
         let copy = if tour.ordinary_launch && self.elevated() == Some(false) && !saved {
             self.t(
-                "普通权限可查看，修改受保护的项目需要管理员权限。开启后，Windows 将在本次及以后每次正常启动时请求确认，可能需要管理员凭据。取消后仍可普通查看。",
-                "Admin rights are optional for viewing and required for protected changes. If enabled, Windows asks now and on each normal launch. You may need admin credentials. Cancel to keep viewing.",
+                "查看信息无需管理员权限。修改受保护的项目时需要授权。开启后，Windows 会在本次和以后每次正常启动时请求确认，可能需要管理员凭据。取消后可继续以普通权限使用。",
+                "You can view data without admin rights. Protected changes require them. If enabled, Windows prompts now and at each normal launch. You may need admin credentials. Cancel to continue.",
             )
         } else {
             self.t(
-                "普通权限可查看，修改受保护的项目需要管理员权限。本次不重启。开启后，Windows 将从下次正常启动起请求确认，可能需要管理员凭据。取消后仍可普通查看。",
-                "Admin rights are optional for viewing and required for protected changes. No restart now. If enabled, Windows asks on each normal launch and may need admin credentials. Cancel to keep viewing.",
+                "查看信息无需管理员权限。修改受保护的项目时需要授权。本次不重启。开启后，Windows 会在以后每次正常启动时请求确认，可能需要管理员凭据。取消后可继续以普通权限使用。",
+                "You can view data without admin rights. Protected changes require them. No restart now. If enabled, Windows prompts at each normal launch. You may need admin credentials. Cancel to continue.",
             )
         };
         let switch = Switch::new("guide-admin")
@@ -137,8 +137,8 @@ impl Shell {
                 c.good,
                 self.t("预览并确认更改", "Preview and confirm changes"),
                 self.t(
-                    "核对目标、命令和账户。修改前自动备份配置，已执行的程序无法撤回。",
-                    "Review the target, command and account. Automatic backups restore settings but cannot undo a run.",
+                    "核对目标、命令和账户。配置自动备份，程序运行不可撤销。",
+                    "Check the target, command and account. Settings are backed up. Runs cannot be undone.",
                 ),
             ),
         ] {
