@@ -2,7 +2,7 @@
 use super::*;
 use gpui::{Context, WeakEntity, WeakFocusHandle, uniform_list};
 use gpui_kit::component::{kbd::Kbd, scroll::Scrollbar};
-use preferences::{AboutControl, Section};
+use preferences::{AboutControl, Section, SettingControl};
 use winordo::interaction::{QuickSearch, Symptom, move_selection};
 
 use std::{ops::Range, sync::Arc};
@@ -11,29 +11,44 @@ const PAGE_COUNT: usize = NAV.len() + 4;
 
 // These are alternate names for the existing section destinations, never
 // commands. Keep both languages searchable without lengthening the summaries.
-const APPEARANCE_CONTROLS: &[(Section, &str, &str)] = &[
-    (Section::Appearance, "应用主题", "App theme"),
-    (Section::Appearance, "跟随系统", "System"),
-    (Section::Appearance, "浅色", "Light"),
-    (Section::Appearance, "深色", "Dark"),
-    (Section::Appearance, "强调色", "Accent color"),
-    (Section::Appearance, "晴蓝", "Azure"),
-    (Section::Appearance, "鸢尾紫", "Iris"),
-    (Section::Appearance, "湖青", "Lagoon"),
-    (Section::Appearance, "莓果红", "Berry"),
-    (Section::Appearance, "界面语言", "Language"),
-    (Section::Appearance, "简体中文", "English"),
-    (Section::Appearance, "列表字号", "List text size"),
-    (Section::Appearance, "标准", "Standard"),
-    (Section::Appearance, "大号", "Larger"),
-    (Section::Appearance, "紧凑列表", "Compact rows"),
+const fn group_name(control: SettingControl) -> (SettingControl, &'static str, &'static str) {
+    (control, control.label(false), control.label(true))
+}
+
+const APPEARANCE_CONTROLS: &[(SettingControl, &str, &str)] = &[
+    group_name(SettingControl::Theme),
+    (SettingControl::Theme, "跟随系统", "System"),
+    (SettingControl::Theme, "浅色", "Light"),
+    (SettingControl::Theme, "深色", "Dark"),
+    group_name(SettingControl::Accent),
+    (SettingControl::Accent, "晴蓝", "Azure"),
+    (SettingControl::Accent, "鸢尾紫", "Iris"),
+    (SettingControl::Accent, "湖青", "Lagoon"),
+    (SettingControl::Accent, "莓果红", "Berry"),
+    group_name(SettingControl::Language),
+    (SettingControl::Language, "简体中文", "English"),
+    group_name(SettingControl::TextSize),
+    (SettingControl::TextSize, "标准", "Standard"),
+    (SettingControl::TextSize, "大号", "Larger"),
+    group_name(SettingControl::Compact),
 ];
+
+fn exact_control(section: Section, query: &str) -> Option<SettingControl> {
+    let query = query.trim();
+    match section {
+        Section::Appearance => APPEARANCE_CONTROLS.iter().find_map(|&(control, zh, en)| {
+            (query == zh || query.eq_ignore_ascii_case(en)).then_some(control)
+        }),
+        Section::About => AboutControl::exact(query).map(SettingControl::About),
+        _ => None,
+    }
+}
 
 const CONTROL_COUNT: usize = APPEARANCE_CONTROLS.len() + AboutControl::ALL.len();
 
 fn setting_control(index: usize) -> (Section, &'static str, &'static str) {
-    if let Some(&entry) = APPEARANCE_CONTROLS.get(index) {
-        return entry;
+    if let Some(&(_, zh, en)) = APPEARANCE_CONTROLS.get(index) {
+        return (Section::Appearance, zh, en);
     }
     let item = AboutControl::ALL[index - APPEARANCE_CONTROLS.len()];
     (Section::About, item.label(false), item.label(true))
@@ -538,10 +553,10 @@ impl Palette {
                     shell.lookup_program(&query, w, cx);
                 }
                 Some(Entry::Page(p)) => shell.switch_page(*p, w, cx),
-                Some(Entry::Setting(Section::About))
-                    if let Some(target) = AboutControl::exact(&query) =>
+                Some(Entry::Setting(section))
+                    if let Some(target) = exact_control(*section, &query) =>
                 {
-                    shell.jump_to_about(target, w, cx);
+                    shell.jump_to_setting(target, w, cx);
                 }
                 Some(Entry::Setting(section)) => shell.open_setting(*section, w, cx),
                 Some(Entry::Service { name, .. }) => {
@@ -969,6 +984,26 @@ mod tests {
                     assert_eq!(hits.iter().filter(|h| h.index == first.index).count(), 1);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn complete_appearance_names_land_on_their_group_in_either_language() {
+        for (zh, en, group) in [
+            ("深色", "Dark", SettingControl::Theme),
+            ("湖青", "Lagoon", SettingControl::Accent),
+            ("界面语言", "English", SettingControl::Language),
+            ("列表字号", "Larger", SettingControl::TextSize),
+            ("紧凑列表", "Compact rows", SettingControl::Compact),
+        ] {
+            for query in [zh, en, group.label(false), group.label(true)] {
+                let query = format!(" {} ", query.to_ascii_uppercase());
+                assert_eq!(exact_control(Section::Appearance, &query), Some(group));
+                assert_eq!(exact_control(Section::About, &query), None);
+            }
+        }
+        for query in ["", "列表", "compact", "字号", "Appearance", "Components"] {
+            assert_eq!(exact_control(Section::Appearance, query), None);
         }
     }
 

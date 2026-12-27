@@ -30,7 +30,7 @@ impl AboutControl {
         Self::Components,
     ];
 
-    pub(in crate::ui) fn label(self, en: bool) -> &'static str {
+    pub(in crate::ui) const fn label(self, en: bool) -> &'static str {
         let (zh, english) = match self {
             Self::Notes => ("本版更新", "What's new"),
             Self::Check => ("检查更新", "Check for updates"),
@@ -53,7 +53,7 @@ impl AboutControl {
     }
 
     // Direct children of about_pane, measured by GPUI before its first paint.
-    fn group(self) -> usize {
+    pub(super) fn group(self) -> usize {
         match self {
             Self::Notes => 0,
             Self::Check | Self::Automatic => 1,
@@ -61,12 +61,6 @@ impl AboutControl {
             Self::Releases | Self::License | Self::Components => 4,
         }
     }
-}
-
-pub(super) struct AboutJump {
-    control: AboutControl,
-    pub(super) focus: FocusHandle,
-    pub(super) scroll: ScrollHandle,
 }
 
 pub(in crate::ui) struct ReleaseCheck {
@@ -142,41 +136,14 @@ fn release_heading(index: usize, title: &'static str, color: Hsla) -> gpui::Stat
 }
 
 impl Shell {
-    fn notes_focus(&self, cx: &Cx) -> &FocusHandle {
+    pub(super) fn notes_focus(&self, cx: &Cx) -> &FocusHandle {
         self.preferences
             .notes_focus
             .get_or_init(|| cx.focus_handle().tab_stop(true))
     }
 
-    pub(in crate::ui) fn jump_to_about(
-        &mut self,
-        control: AboutControl,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) {
-        self.open_setting(Section::About, w, cx);
-        let scroll = ScrollHandle::new();
-        scroll.scroll_to_item(control.group());
-        let focus = if control == AboutControl::Notes {
-            self.notes_focus(cx).clone()
-        } else {
-            cx.focus_handle()
-                .tab_stop(control != AboutControl::Automatic)
-        };
-        focus.focus(w, cx);
-        self.preferences.about_jump = Some(AboutJump {
-            control,
-            focus,
-            scroll,
-        });
-    }
-
     fn about_target(&self, control: AboutControl) -> Option<&FocusHandle> {
-        self.preferences
-            .about_jump
-            .as_ref()
-            .filter(|jump| jump.control == control)
-            .map(|jump| &jump.focus)
+        self.preferences.jump_focus(SettingControl::About(control))
     }
 
     fn check_delay(&self) -> Option<Duration> {
@@ -523,14 +490,8 @@ impl Shell {
                     .gap_2()
                     // The switch keeps its own Tab stop. Landing on its label
                     // must never change whether the app may check for updates.
-                    .when_some(self.about_target(AboutControl::Automatic), |row, focus| {
-                        row.role(Role::Group)
-                            .aria_label(AboutControl::Automatic.label(self.en()))
-                            .track_focus(focus)
-                            .rounded(px(design::RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(gpui::transparent_black())
-                            .focus(move |v| v.bg(c.tint).border_color(c.accent))
+                    .map(|row| {
+                        self.highlight_group(row, SettingControl::About(AboutControl::Automatic))
                     })
                     .child(
                         line()

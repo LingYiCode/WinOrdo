@@ -97,6 +97,56 @@ impl Section {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingControl {
+    Theme,
+    Accent,
+    Language,
+    TextSize,
+    Compact,
+    About(AboutControl),
+}
+
+impl SettingControl {
+    pub(super) const fn label(self, en: bool) -> &'static str {
+        let (zh, english) = match self {
+            Self::Theme => ("应用主题", "App theme"),
+            Self::Accent => ("强调色", "Accent color"),
+            Self::Language => ("界面语言", "Language"),
+            Self::TextSize => ("列表字号", "List text size"),
+            Self::Compact => ("紧凑列表", "Compact rows"),
+            Self::About(control) => return control.label(en),
+        };
+        if en { english } else { zh }
+    }
+
+    fn section(self) -> Section {
+        match self {
+            Self::About(_) => Section::About,
+            _ => Section::Appearance,
+        }
+    }
+
+    fn group(self) -> usize {
+        // The appearance pane starts with its heading, then alternates
+        // groups and dividers. GPUI measures each child before scrolling.
+        match self {
+            Self::Theme => 1,
+            Self::Accent => 3,
+            Self::Language => 5,
+            Self::TextSize => 7,
+            Self::Compact => 9,
+            Self::About(control) => control.group(),
+        }
+    }
+}
+
+struct SettingJump {
+    control: SettingControl,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
 struct SidebarLayout {
     row: f32,
     gap: f32,
@@ -157,7 +207,7 @@ pub(super) struct Panel {
     saved: Option<gpui::Task<()>>,
     refreshed: Option<gpui::Task<()>>,
     by_keyboard: bool,
-    about_jump: Option<about::AboutJump>,
+    jump: Option<SettingJump>,
     pub(super) notes_focus: std::cell::OnceCell<FocusHandle>,
 }
 
@@ -178,8 +228,15 @@ impl Panel {
             && scroll_dialog_body(&self.shortcuts, &key.key)
     }
 
+    fn jump_focus(&self, control: SettingControl) -> Option<&FocusHandle> {
+        self.jump
+            .as_ref()
+            .filter(|jump| jump.control == control)
+            .map(|jump| &jump.focus)
+    }
+
     pub(super) fn jumped_control_focused(&self, w: &Window) -> bool {
-        self.about_jump
+        self.jump
             .as_ref()
             .is_some_and(|jump| jump.focus.is_focused(w))
     }
@@ -203,7 +260,7 @@ impl Panel {
             self.shortcuts = ScrollHandle::new();
         }
         self.revealed_at_height = None;
-        self.about_jump = None;
+        self.jump = None;
         self.hover = None;
         self.refreshed = None;
         self.by_keyboard = keyboard;
@@ -229,6 +286,43 @@ impl Panel {
 }
 
 impl Shell {
+    fn highlight_group(
+        &self,
+        row: gpui::Stateful<Div>,
+        control: SettingControl,
+    ) -> gpui::Stateful<Div> {
+        let c = self.c;
+        row.when_some(self.preferences.jump_focus(control), |row, focus| {
+            row.role(Role::Group)
+                .aria_label(control.label(self.en()))
+                .track_focus(focus)
+                .rounded(px(design::RADIUS_CONTROL))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .focus(move |v| v.bg(c.tint).border_color(c.accent))
+        })
+    }
+
+    pub(super) fn jump_to_setting(&mut self, control: SettingControl, w: &mut Window, cx: &mut Cx) {
+        self.open_setting(control.section(), w, cx);
+        let scroll = ScrollHandle::new();
+        scroll.scroll_to_item(control.group());
+        let focus = match control {
+            SettingControl::About(AboutControl::Notes) => self.notes_focus(cx).clone(),
+            SettingControl::About(item) => {
+                cx.focus_handle().tab_stop(item != AboutControl::Automatic)
+            }
+            // A group is a read-only landing point. Tab enters its real controls.
+            _ => cx.focus_handle(),
+        };
+        focus.focus(w, cx);
+        self.preferences.jump = Some(SettingJump {
+            control,
+            focus,
+            scroll,
+        });
+    }
+
     pub(super) fn open_setting(&mut self, section: Section, w: &mut Window, cx: &mut Cx) {
         let within = self.page == Page::Settings;
         if !within {
@@ -237,7 +331,7 @@ impl Shell {
             self.visits.push(self.current_view(cx));
         } else {
             self.preferences.revealed_at_height = None;
-            self.preferences.about_jump = None;
+            self.preferences.jump = None;
             self.focus.focus(w, cx);
             cx.notify();
             return;
@@ -497,7 +591,7 @@ impl Shell {
             .flex_1()
             .items_stretch()
             .child(self.sidebar(w, cx));
-        if let Some(jump) = &self.preferences.about_jump {
+        if let Some(jump) = &self.preferences.jump {
             // Enter and pointer navigation don't dispatch GPUI Kit's Tab reveal.
             // Expose the actual groups directly to the one-shot scroll request.
             return frame.child(
@@ -507,7 +601,7 @@ impl Shell {
                     .overflow_hidden()
                     .child(
                         inner
-                            .id("about-destination")
+                            .id(("setting-destination", section as usize))
                             .size_full()
                             .p(px(inset))
                             .overflow_y_scroll()

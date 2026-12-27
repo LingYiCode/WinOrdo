@@ -14,7 +14,7 @@ impl Shell {
         use gpui_kit::component::tooltip::Tooltip;
         let c = self.c;
         let mut row = line().gap(px(10.)).flex_shrink_0().child(strong(
-            self.t("强调色", "Accent color"),
+            SettingControl::Accent.label(self.en()),
             design::BODY,
             c.text,
         ));
@@ -81,6 +81,7 @@ impl Shell {
     }
 
     pub(super) fn appearance_pane(&self, w: &mut Window, cx: &mut Cx) -> Div {
+        use SettingControl as Group;
         let c = self.c;
         let mut themes = line().w_full().gap_3().flex_shrink_0();
         for (i, (theme, label, glyph)) in [
@@ -171,36 +172,53 @@ impl Shell {
             },
         );
         let spacing = if self.short { 7. } else { 13. };
+        let group = |control: SettingControl, row: Div| {
+            self.highlight_group(
+                row.flex_shrink_0()
+                    .id(("appearance-group", control.group())),
+                control,
+            )
+        };
         stack()
             .flex_shrink_0()
             .w_full()
             .gap(px(spacing))
-            .child(
+            .when(self.preferences.jump.is_some(), |pane| {
+                pane.child(
+                    strong(Section::Appearance.label(self.en()), 19., c.text)
+                        .flex_shrink_0()
+                        .mb(px(if self.short { 5. } else { 6. })),
+                )
+            })
+            .child(group(
+                Group::Theme,
                 stack()
                     .gap_2()
-                    .child(strong(self.t("应用主题", "App theme"), 14., c.text))
+                    .child(strong(Group::Theme.label(self.en()), 14., c.text))
                     .child(themes),
-            )
+            ))
             .child(self.divider())
-            .child(self.accents(w, cx))
+            .child(group(Group::Accent, self.accents(w, cx)))
             .child(self.divider())
-            .child(
+            .child(group(
+                Group::Language,
                 line()
                     .w_full()
                     .gap_2()
-                    .child(strong(self.t("界面语言", "Language"), 14., c.text))
+                    .child(strong(Group::Language.label(self.en()), 14., c.text))
                     .child(spacer())
                     .child(div().w(px(258.)).child(language.map(reveal_on_focus))),
-            )
+            ))
             .child(self.divider())
-            .child(
+            .child(group(
+                Group::TextSize,
                 line()
                     .gap_2()
                     .child(
                         stack()
                             .flex_1()
                             .child(strong(
-                                self.t("列表字号", "List text size"),
+                                Group::TextSize.label(self.en()),
                                 design::BODY,
                                 c.text,
                             ))
@@ -214,16 +232,17 @@ impl Shell {
                             ),
                     )
                     .child(div().w(px(258.)).child(reading.map(reveal_on_focus))),
-            )
+            ))
             .child(self.divider())
-            .child(
+            .child(group(
+                Group::Compact,
                 line()
                     .gap_2()
                     .child(
                         stack()
                             .gap_1()
                             .flex_1()
-                            .child(strong(self.t("紧凑列表", "Compact rows"), 14., c.text))
+                            .child(strong(Group::Compact.label(self.en()), 14., c.text))
                             .child(text(
                                 self.t(
                                     "减小行间距，在同一屏显示更多服务和任务。",
@@ -234,7 +253,7 @@ impl Shell {
                             )),
                     )
                     .child(self.dense_switch(cx)),
-            )
+            ))
     }
 
     pub(super) fn motion_pane(&self, w: &mut Window, cx: &mut Cx) -> Div {

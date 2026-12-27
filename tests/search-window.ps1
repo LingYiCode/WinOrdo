@@ -577,13 +577,26 @@ public static class WinOrdoSearchTest {
             focus(252+182*(link%3),317,130,"project link " + (link+1));
         }
         // Open Quick jump via its button and select only the navigator row.
-        Click(child,(int)(599*dpi),(int)(25*dpi));
-        foreach (char c in "Components") Send(child,0x102,c,1);
-        Thread.Sleep(430);
-        if (Region(child,350,134,36,12,true)!=0 || Region(child,350,179,36,12,true)!=1)
-            throw new Exception("Expected the first Quick jump row.");
-        Click(child,(int)(350*dpi),(int)(141*dpi));
+        Action<string> jump = query => {
+            Click(child,(int)(599*dpi),(int)(25*dpi));
+            foreach (char c in query) Send(child,0x102,c,1);
+            Thread.Sleep(430);
+            // Sample the gap between icon and title, clear of variable task and service names.
+            if (Region(child,154,134,5,12,true)!=0 || Region(child,154,179,5,12,true)!=1)
+                throw new Exception("Expected the first Quick jump row for " + query);
+            Click(child,(int)(350*dpi),(int)(141*dpi));
+        };
+        jump("Components");
         focus(616,317,130,"Components after Quick jump");
+
+        // Exact options reveal their whole group without applying the option.
+        string data = System.IO.Path.Combine(child.StartInfo.WorkingDirectory,"winordo-data");
+        jump("Dark");
+        focus(318,199,240,"App theme after Quick jump");
+        jump("Compact rows");
+        focus(318,304,240,"Compact rows after Quick jump");
+        ExpectFile(System.IO.Path.Combine(data,"config.toml"),"theme = \"light\"");
+        ExpectFile(System.IO.Path.Combine(data,"interface.toml"),"dense_rows = false");
 
         Key(child,112); // F1
         CheckStep(child,1);
