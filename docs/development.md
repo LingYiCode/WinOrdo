@@ -77,6 +77,8 @@ npm.cmd --prefix frontend run watch
 
 Windows 打包任务在临时环境中安装、重装和卸载，逐个比对安装目录与便携包中的文件，并检查模拟用户数据能否保留。Linux 在 Xvfb 中测试搜索和确认操作，模拟命令只写入临时日志。打包检查会比对两份程序、版本、许可、源码和校验值，再让 APT 模拟解析安装依赖。
 
+手动打包或推送版本标签时，[普通账户安装测试](../tests/installer-user.ps1)只在本仓库的 GitHub 托管 Windows 虚拟机上运行。它检查安装程序和主程序的清单均为 `asInvoker`、`uiAccess=false`，随后在临时标准账户下验证受保护目录被拒绝、默认目录安装、当前用户卸载项、原位升级及卸载后的数据保留。测试结束后清理临时账户。不要在开发机上创建测试账户。
+
 v0.2.5 保留原有 Windows 资产和 Git 标签。Linux 补充包使用独立的源码压缩包和校验清单，具体提交号见其 `README.txt`。从标签页面获取 Linux 源码时请选文件名包含 `linux-source` 的附件。
 
 也可以在本地完成上面的 Windows Release 构建后运行以下命令。以下命令只打包便携版。自定义 Cargo 输出路径时，第二条命令的 `-Executable` 应指向实际的程序文件。
@@ -113,12 +115,14 @@ cargo run --release --locked --example search
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -Rounds 20
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckShortcuts
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckSettings
+.\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckPrivileges
 .\tests\search-window.ps1 -Exe .\target\release\winordo.exe -CheckCpu
 ```
 
 - [匹配基准](../examples/search.rs)报告本机清单及重复扩展的万条数据的匹配耗时，另测快速跳转高亮和活动索引。计时不含加载、按键和绘制。
 - [窗口测量](../scripts/measure.ps1)只在内存中观察应用窗口的像素，估算首次出现内容的时间。默认跳过引导，`-FirstRun` 测新用户看到的引导页。等待 5 秒后测工作集、私有提交和按逻辑处理器数归一化的 CPU。190 秒测量另比较起止各 15 秒的平均工作集，覆盖资源历史轮换。脚本不会清空系统缓存或修改系统设置。
 - [窗口回归](../tests/search-window.ps1)检查首次跳过、前后切换、偏好保存、完成和重播，然后重启并在 `windows` 和 `windows~` 之间切换，验证退格、Esc 和列表刷新。耗时包含消息投递与 `PrintWindow` 观测开销。若清单没有匹配 Windows 的条目或未及时读完，测试会失败。
+- 单独运行 `-CheckPrivileges` 验证管理员启动默认关闭、跳过引导丢弃选择、明确完成后才保存、在“权限与数据”中关闭后撤销偏好。窗口回归只为测试子进程指定临时 `LOCALAPPDATA`。测试带有 `--no-activate`，只验证偏好和界面，不会弹出系统授权框。
 - 单独运行 `-CheckShortcuts`。脚本将中文浅色测试窗口调整为 880 × 590。程序读取本机清单，偏好仅写入临时目录的 `winordo-data`，不会修改实际服务、任务或用户配置。
   - 在快速跳转中用 `Tab` 和 `Page Down` 移动后仍可输入，按 `Esc` 返回概览。`QuickFocus` 检查在服务页按 `Esc` 或点击空白处取消后，焦点回到快速跳转按钮，按 `Enter` 可重新打开。
   - `QuickSpace` 用 `Tab` 选中“服务”，验证空格已输入且 `Enter` 仍打开服务页。`SamePageFilter` 输入 `network`，检查再次点击当前“服务”标签或通过快速跳转重选该页时，搜索词均保留。
@@ -137,7 +141,7 @@ cargo build --release --locked --features frame-metrics --target-dir target\metr
 
 测试使用中文、浅色和减少动效，关闭自动更新检查。以下尺寸均为客户区逻辑像素。脚本比较窗口内局部像素，不打开外链。
 
-- 在 **805 × 396** 下，用 `Tab` 检查概览的“查看历史”按钮能否随焦点滚入视口。设置左栏应能同时显示六个分类。用 `End`、`↑`、`Home` 切换分类，在“关于”“本地数据”“快捷键”“外观与语言”中逐一用 `Page Down`、`Page Up` 往返翻页，并检查“快捷键”标题固定。
+- 在 **805 × 396** 下，用 `Tab` 检查概览的“查看历史”按钮能否随焦点滚入视口。设置左栏应能同时显示六个分类。用 `End`、`↑`、`Home` 切换分类，在“关于”“权限与数据”“快捷键”“外观与语言”中逐一用 `Page Down`、`Page Up` 往返翻页，并检查“快捷键”标题固定。
 - 缩至 **805 × 370** 后，按 `End` 选中“关于”，用滚轮将它滚出左栏，再按 `Tab` 返回，检查焦点框重新可见且不被滚动条遮挡。
 - 恢复 **805 × 396** 后，在“本版更新”中用 `Page Down`、`Home` 翻页和回到首段，检查 `Esc` 关闭后焦点回到原按钮，按住 `Esc` 后仍能用 `Enter` 重开。用 `Tab` 检查六个项目链接和页脚版本入口。快速跳转到 `Components` 后应能向上翻页，定位 `Dark` 和 `Compact rows` 时原设置应保持不变。最后用 `F1` 检查引导中的主题、动效焦点及滚动条留白。
 
