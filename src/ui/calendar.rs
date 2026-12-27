@@ -1,8 +1,11 @@
 use super::*;
 use chrono::{Datelike, Days, Months, TimeZone, Timelike};
 use gpui::{AnyElement, canvas, point, uniform_list};
-use gpui_kit::component::{scroll::Scrollbar, tooltip::Tooltip};
-use std::collections::BTreeMap;
+use gpui_kit::{
+    base::ElementExt,
+    component::{scroll::Scrollbar, tooltip::Tooltip},
+};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Mode {
@@ -43,6 +46,70 @@ impl DayActivity {
             Hour::Recorded
         };
         self.hours[hour] = self.hours[hour].max(kind);
+    }
+
+    fn daily_total(self) -> Option<(String, Hour)> {
+        if self.runs == 0 {
+            return None;
+        }
+        let kind = if self.failed > 0 {
+            Hour::Failed
+        } else if self.planned == self.runs {
+            Hour::Planned
+        } else {
+            Hour::Recorded
+        };
+        // The tooltip and accessible label always give the exact counts.
+        let count = if self.runs > 999 {
+            "999+".to_owned()
+        } else {
+            self.runs.to_string()
+        };
+        Some((count, kind))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GridSize {
+    padding: f32,
+    heading: f32,
+    gap: f32,
+    daily: bool,
+}
+
+impl GridSize {
+    const NORMAL: Self = Self {
+        padding: 10.,
+        heading: 26.,
+        gap: 4.,
+        daily: false,
+    };
+    const SHORT: Self = Self {
+        padding: 6.,
+        heading: 21.,
+        gap: 2.,
+        daily: false,
+    };
+    const DAILY: Self = Self {
+        padding: 4.,
+        heading: 17.,
+        gap: 1.,
+        daily: true,
+    };
+
+    fn row_height(self, height: f32, weeks: u64) -> f32 {
+        // Each week follows a divider, with a gap on either side.
+        (height - 2. - 2. * self.padding - self.heading) / weeks as f32 - 1. - 2. * self.gap
+    }
+
+    fn short_month(height: f32, weeks: u64) -> Self {
+        // Two borders, vertical padding, date, count, gap and hourly strip.
+        let hourly = 2. + 6. + 13. + design::LEADING + 14. + 2. + 5.;
+        if Self::SHORT.row_height(height, weeks) < hourly {
+            Self::DAILY
+        } else {
+            Self::SHORT
+        }
     }
 }
 
@@ -118,6 +185,7 @@ pub(super) struct Calendar {
     summary: AgendaSummary,
     note: Option<String>,
     scroll: UniformListScrollHandle,
+    month_height: Rc<Cell<f32>>,
 }
 impl Default for Calendar {
     fn default() -> Self {
@@ -134,6 +202,7 @@ impl Default for Calendar {
             summary: AgendaSummary::default(),
             note: None,
             scroll: UniformListScrollHandle::new(),
+            month_height: Rc::default(),
         }
     }
 }
@@ -424,12 +493,12 @@ impl Shell {
         )
     }
 
-    fn calendar_grid(&self, cx: &Cx) -> Div {
+    fn calendar_grid(&self, sizing: GridSize, cx: &Cx) -> Div {
         let cal = &self.calendar;
         let c = self.c;
         let today = Local::now().date_naive();
         let tight = self.short && cal.mode == Mode::Month;
-        let spacing = if tight { 2. } else { 4. };
+        let spacing = sizing.gap;
         let first = cal.first();
         let weeks = period_days(first, cal.day, cal.mode) / 7;
         let labels = if self.en() {
@@ -439,16 +508,17 @@ impl Shell {
         };
         let headings = line()
             .gap(px(2. * spacing + 1.))
-            .h(px(if tight { 21. } else { 26. }))
+            .h(px(sizing.heading))
             .flex_shrink_0()
-            .children(
-                labels
-                    .into_iter()
-                    .map(|label| text(label, design::CAPTION, c.muted).text_center().flex_1()),
-            );
+            .children(labels.into_iter().map(|label| {
+                text(label, design::CAPTION, c.muted)
+                    .when(sizing.daily, |el| el.line_height(px(sizing.heading)))
+                    .text_center()
+                    .flex_1()
+            }));
         let mut grid = self
             .panel()
-            .p(px(if tight { 6. } else { 10. }))
+            .p(px(sizing.padding))
             .gap(px(spacing))
             .overflow_hidden()
             .child(headings);
@@ -485,13 +555,47 @@ impl Shell {
                     )
                 };
                 let date = line()
-                    .gap(px(3.))
+                    .gap(px(if sizing.daily { 2. } else { 3. }))
                     .child(
                         strong(number, 13., ink)
+                            .when(sizing.daily, |el| el.line_height(px(15.)))
                             .font_features(design::tabular())
                             .whitespace_nowrap(),
                     )
-                    .when(day == today, |s| s.child(dot(c.accent)));
+                    .when(day == today, |s| {
+                        s.child(dot(c.accent).when(sizing.daily, |el| el.size(px(4.))))
+                    })
+                    .when(sizing.daily, |el| {
+                        el.flex_1()
+                            .when_some(activity.daily_total(), |el, (count, kind)| {
+                                let failed = kind == Hour::Failed;
+                                el.child(spacer()).child(
+                                    line()
+                                        .gap(px(1.))
+                                        .flex_shrink_0()
+                                        .when(failed, |el| {
+                                            el.child(icon(I::CircleAlert, 11., c.bad))
+                                        })
+                                        .when(kind == Hour::Planned, |el| {
+                                            el.child(icon(I::Clock, 11., c.accent))
+                                        })
+                                        .child(
+                                            text(
+                                                count,
+                                                if activity.runs > 999 {
+                                                    11.
+                                                } else {
+                                                    design::CAPTION
+                                                },
+                                                if failed { c.bad } else { c.muted },
+                                            )
+                                            .font_features(design::tabular())
+                                            .line_height(px(15.))
+                                            .whitespace_nowrap(),
+                                        ),
+                                )
+                            })
+                    });
                 let cell = stack()
                     .id(("day", i as usize))
                     .role(gpui::Role::Button)
@@ -513,9 +617,10 @@ impl Shell {
                     .when(!selected && col > 4, |s| s.bg(c.bg.alpha(0.58)))
                     .px(px(if self.compact { 4. } else { 7. }))
                     .py(px(if tight { 3. } else { 6. }))
+                    .when(sizing.daily, |s| s.py(px(0.)).px(px(2.)))
                     .overflow_hidden()
                     .child(date)
-                    .when(activity.runs > 0, |s| {
+                    .when(!sizing.daily && activity.runs > 0, |s| {
                         let unit = self.t("次", if activity.runs == 1 { "run" } else { "runs" });
                         let color = if activity.failed > 0 { c.bad } else { c.muted };
                         s.child(
@@ -770,8 +875,32 @@ impl Shell {
     pub(super) fn calendar_view(&self, cx: &Cx) -> Div {
         let c = self.c;
         let cal = &self.calendar;
+        let weeks = period_days(cal.first(), cal.day, cal.mode) / 7;
+        let tight = self.short && cal.mode == Mode::Month;
+        let sizing = if tight {
+            GridSize::short_month(cal.month_height.get(), weeks)
+        } else {
+            GridSize::NORMAL
+        };
         let mut footer = line().gap_2().flex_shrink_0();
-        if cal.mode != Mode::Day {
+        if sizing.daily {
+            footer = footer.child(text(
+                self.t("每日总数", "Daily total"),
+                design::CAPTION,
+                c.muted,
+            ));
+            for (label, glyph, color) in [
+                (self.t("仅预计", "Planned only"), I::Clock, c.accent),
+                (self.t("有失败", "Has failures"), I::CircleAlert, c.bad),
+            ] {
+                footer = footer.child(line().gap_1().child(icon(glyph, 13., color)).child(text(
+                    label,
+                    design::CAPTION,
+                    c.muted,
+                )));
+            }
+            footer = footer.child(spacer());
+        } else if cal.mode != Mode::Day {
             footer = footer.child(text(
                 self.t("每格 1 小时", "1 block = 1 h"),
                 design::CAPTION,
@@ -812,14 +941,24 @@ impl Shell {
             Mode::Week => stack()
                 .flex_1()
                 .gap_3()
-                .child(self.calendar_grid(cx).h(px(108.)).flex_shrink_0())
+                .child(self.calendar_grid(sizing, cx).h(px(108.)).flex_shrink_0())
                 .child(self.agenda(cx)),
             Mode::Month => line()
                 .items_stretch()
                 .min_h_0()
                 .flex_1()
                 .gap_3()
-                .child(self.calendar_grid(cx).flex_1())
+                .when(tight, |el| {
+                    let height = cal.month_height.clone();
+                    el.on_prepaint(move |bounds, window, _| {
+                        let actual = f32::from(bounds.size.height);
+                        height.set(actual);
+                        if GridSize::short_month(actual, weeks).daily != sizing.daily {
+                            window.request_animation_frame();
+                        }
+                    })
+                })
+                .child(self.calendar_grid(sizing, cx).flex_1())
                 .child(
                     stack()
                         .w(px(if self.compact { 260. } else { 300. }))
@@ -879,6 +1018,36 @@ mod tests {
             planned,
             failed,
         }
+    }
+
+    #[test]
+    fn short_months_keep_daily_totals_visible_until_hourly_strips_fit() {
+        // Month panel heights at 780×370, 805×396 and 863×428.
+        for height in [149., 175., 207.] {
+            for weeks in [5, 6] {
+                let grid = GridSize::short_month(height, weeks);
+                assert!(grid.daily);
+                assert!(grid.row_height(height, weeks) >= 15. + 2.);
+            }
+        }
+        assert!(!GridSize::short_month(320., 5).daily);
+        assert!(GridSize::short_month(320., 6).daily);
+        assert!(!GridSize::short_month(369., 6).daily);
+    }
+
+    #[test]
+    fn daily_totals_mark_plans_and_keep_failures_visible_among_other_runs() {
+        let mut activity = DayActivity::default();
+        assert_eq!(activity.daily_total(), None);
+        activity.add(8, &run(0, "backup", true, false));
+        assert_eq!(activity.daily_total(), Some(("1".into(), Hour::Planned)));
+        activity.add(7, &run(0, "audit", false, false));
+        assert_eq!(activity.daily_total(), Some(("2".into(), Hour::Recorded)));
+        activity.add(7, &run(0, "sync", false, true));
+        assert_eq!(activity.daily_total(), Some(("3".into(), Hour::Failed)));
+        activity.runs = 1000;
+        assert_eq!(activity.daily_total(), Some(("999+".into(), Hour::Failed)));
+        assert_eq!(activity.runs, 1000);
     }
 
     #[test]
