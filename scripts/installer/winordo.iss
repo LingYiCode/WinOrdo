@@ -121,15 +121,22 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dir: String;
 begin
   Result := True;
   if CurPageID <> wpSelectDir then
     Exit;
-  Result := CanInstallTo(WizardDirValue);
+  Dir := WizardDirValue;
+  Result := CanInstallTo(Dir);
+  if Result then begin
+    Dir := AddBackslash(Dir) + 'notices';
+    Result := CanInstallTo(Dir);
+  end;
   if not Result then begin
-    Log('Cannot write to installation directory: ' + WizardDirValue);
+    Log('Cannot write to installation directory: ' + Dir);
     if not WizardSilent then
-      SuppressibleMsgBox(CustomMessage('UnwritableDir') + #13#10#13#10 + WizardDirValue,
+      SuppressibleMsgBox(CustomMessage('UnwritableDir') + #13#10#13#10 + Dir,
         mbError, MB_OK, IDOK);
   end;
 end;

@@ -35,6 +35,21 @@ $probe = {
         throw 'Setup did not reject the protected destination before installation.'
     }
 
+    # The root is writable, but a file occupies the required notices directory.
+    [IO.Directory]::CreateDirectory($app) | Out-Null
+    $notices = Join-Path $app 'notices'
+    [IO.File]::WriteAllText($notices, 'keep')
+    $original = (Get-FileHash -LiteralPath $notices).Hash
+    $log = Join-Path $local 'notices-setup.log'
+    $result = Start-Process $setup -ArgumentList ($silent + ('/LOG="' + $log + '"')) -Wait -PassThru
+    if ($result.ExitCode -eq 0 -or (Test-Path -LiteralPath $key) -or
+        @(Get-ChildItem -LiteralPath $app -Force).Count -ne 1 -or (Get-FileHash -LiteralPath $notices).Hash -ne $original -or
+        !(Select-String -LiteralPath $log -SimpleMatch "Cannot write to installation directory: $notices" -Quiet)) {
+        throw 'Setup did not reject the notices conflict cleanly before installation.'
+    }
+    Remove-Item -LiteralPath $notices
+    [IO.Directory]::Delete($app)
+
     $marker = Join-Path $app 'winordo-data\test.txt'
     foreach ($pass in 1, 2) {
         $result = Start-Process $setup -ArgumentList $silent -Wait -PassThru
