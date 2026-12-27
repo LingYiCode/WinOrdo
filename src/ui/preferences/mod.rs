@@ -96,6 +96,7 @@ pub(super) enum SettingControl {
     Language,
     TextSize,
     Compact,
+    StartupAccess,
     About(AboutControl),
 }
 
@@ -107,13 +108,18 @@ impl SettingControl {
             Self::Language => ("界面语言", "Language"),
             Self::TextSize => ("列表字号", "List text size"),
             Self::Compact => ("紧凑列表", "Compact rows"),
+            Self::StartupAccess => (
+                "启动时请求管理员权限",
+                "Request administrator access at startup",
+            ),
             Self::About(control) => return control.label(en),
         };
         if en { english } else { zh }
     }
 
-    fn section(self) -> Section {
+    pub(super) fn section(self) -> Section {
         match self {
+            Self::StartupAccess => Section::Data,
             Self::About(_) => Section::About,
             _ => Section::Appearance,
         }
@@ -128,6 +134,7 @@ impl SettingControl {
             Self::Language => 5,
             Self::TextSize => 7,
             Self::Compact => 9,
+            Self::StartupAccess => 0,
             Self::About(control) => control.group(),
         }
     }
@@ -626,10 +633,6 @@ impl Shell {
             .gap_2()
             .child(strong(section.label(self.en()), 19., c.text))
             .child(spacer())
-            .when(section == Section::Data, |v| {
-                v.child(text(self.t("当前进程", "This session"), 13., c.muted))
-                    .child(pill(self.access_label(), c.muted))
-            })
             .when(
                 section == Section::Motion && self.ui.reduced_motion.is_none(),
                 |v| {
@@ -655,8 +658,9 @@ impl Shell {
                 .flex_shrink_0()
                 .p(px(inset))
                 .gap(px(if self.short { 12. } else { 19. }))
-                .when(section == Section::Data, |el| el.gap_2())
-                .when(section != Section::About, |el| el.child(head))
+                .when(!matches!(section, Section::Data | Section::About), |el| {
+                    el.child(head)
+                })
                 .child(inner)
         };
         let id = self.preferences.sequence;

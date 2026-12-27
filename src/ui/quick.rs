@@ -15,7 +15,7 @@ const fn group_name(control: SettingControl) -> (SettingControl, &'static str, &
     (control, control.label(false), control.label(true))
 }
 
-const APPEARANCE_CONTROLS: &[(SettingControl, &str, &str)] = &[
+const SETTING_GROUPS: &[(SettingControl, &str, &str)] = &[
     group_name(SettingControl::Theme),
     (SettingControl::Theme, "跟随系统", "System"),
     (SettingControl::Theme, "浅色", "Light"),
@@ -31,26 +31,42 @@ const APPEARANCE_CONTROLS: &[(SettingControl, &str, &str)] = &[
     (SettingControl::TextSize, "标准", "Standard"),
     (SettingControl::TextSize, "大号", "Larger"),
     group_name(SettingControl::Compact),
+    group_name(SettingControl::StartupAccess),
+    (SettingControl::StartupAccess, "管理员", "Administrator"),
+    (
+        SettingControl::StartupAccess,
+        "管理员权限",
+        "Administrator access",
+    ),
+    (
+        SettingControl::StartupAccess,
+        "启动权限",
+        "Startup permissions",
+    ),
+    (SettingControl::StartupAccess, "UAC", "UAC"),
 ];
 
 fn exact_control(section: Section, query: &str) -> Option<SettingControl> {
     let query = query.trim();
     match section {
-        Section::Appearance => APPEARANCE_CONTROLS.iter().find_map(|&(control, zh, en)| {
-            (query == zh || query.eq_ignore_ascii_case(en)).then_some(control)
-        }),
+        Section::Appearance | Section::Data => {
+            SETTING_GROUPS.iter().find_map(|&(control, zh, en)| {
+                (control.section() == section && (query == zh || query.eq_ignore_ascii_case(en)))
+                    .then_some(control)
+            })
+        }
         Section::About => AboutControl::exact(query).map(SettingControl::About),
         _ => None,
     }
 }
 
-const CONTROL_COUNT: usize = APPEARANCE_CONTROLS.len() + AboutControl::ALL.len();
+const CONTROL_COUNT: usize = SETTING_GROUPS.len() + AboutControl::ALL.len();
 
 fn setting_control(index: usize) -> (Section, &'static str, &'static str) {
-    if let Some(&(_, zh, en)) = APPEARANCE_CONTROLS.get(index) {
-        return (Section::Appearance, zh, en);
+    if let Some(&(control, zh, en)) = SETTING_GROUPS.get(index) {
+        return (control.section(), zh, en);
     }
-    let item = AboutControl::ALL[index - APPEARANCE_CONTROLS.len()];
+    let item = AboutControl::ALL[index - SETTING_GROUPS.len()];
     (Section::About, item.label(false), item.label(true))
 }
 
@@ -954,6 +970,8 @@ mod tests {
             ("页面动效", false, Section::Motion),
             ("减少动效", false, Section::Motion),
             ("紧凑列表", false, Section::Appearance),
+            ("本地数据", false, Section::Data),
+            ("local data", true, Section::Data),
             ("refresh interval", true, Section::Refresh),
             ("reduced motion", true, Section::Motion),
         ] {
@@ -1004,6 +1022,34 @@ mod tests {
         }
         for query in ["", "列表", "compact", "字号", "Appearance", "Components"] {
             assert_eq!(exact_control(Section::Appearance, query), None);
+        }
+    }
+
+    #[test]
+    fn only_complete_startup_access_queries_focus_the_read_only_group() {
+        let access = SettingControl::StartupAccess;
+        for name in [
+            "管理员",
+            "管理员权限",
+            "启动权限",
+            " administrator ",
+            "Administrator access",
+            "uAc",
+            access.label(false),
+            access.label(true),
+        ] {
+            assert_eq!(exact_control(Section::Data, name), Some(access));
+            assert_eq!(exact_control(Section::Appearance, name), None);
+        }
+        for query in [
+            "本地数据",
+            "local data",
+            "权限",
+            "admin",
+            r"C:\Tools\UAC.exe",
+            r"\管理员\任务",
+        ] {
+            assert_eq!(exact_control(Section::Data, query), None);
         }
     }
 

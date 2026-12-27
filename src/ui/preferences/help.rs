@@ -177,10 +177,7 @@ impl Shell {
 
     fn startup_access(&self, cx: &Cx) -> Div {
         let c = self.c;
-        let label = self.t(
-            "启动时请求管理员权限",
-            "Request administrator access at startup",
-        );
+        let label = SettingControl::StartupAccess.label(self.en());
         let toggle = Switch::new("request-admin-on-start")
             .checked(self.request_admin_on_start())
             .color(c.primary)
@@ -263,7 +260,23 @@ impl Shell {
             .w_full()
             .flex_shrink_0()
             .gap(px(if self.short { 9. } else { 14. }))
-            .child(self.startup_access(cx))
+            .child(
+                stack()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(
+                        line()
+                            .gap_2()
+                            .child(strong(Section::Data.label(self.en()), 19., c.text))
+                            .child(spacer())
+                            .child(text(self.t("当前进程", "This session"), 13., c.muted))
+                            .child(pill(self.access_label(), c.muted)),
+                    )
+                    .child(self.highlight_group(
+                        self.startup_access(cx).id("startup-access-group"),
+                        SettingControl::StartupAccess,
+                    )),
+            )
             .child(self.divider())
             .child(
                 line()
