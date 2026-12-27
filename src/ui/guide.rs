@@ -2,11 +2,12 @@ use super::*;
 use gpui::{Hsla, PathBuilder, canvas, linear_color_stop, linear_gradient, point, relative, rgb};
 use gpui_kit::component::{kbd::Kbd, switch::Switch};
 use std::time::Instant;
+mod access;
 mod goal;
 mod transition;
 use goal::Goal;
-use transition::Frame;
 pub(super) use transition::Tour;
+use transition::{AdminChoice, Frame};
 
 const STEPS: [Guide; 3] = [Guide::Welcome, Guide::Explore, Guide::Safety];
 
@@ -36,6 +37,9 @@ impl Shell {
     }
 
     fn close_guide(&mut self, w: &mut Window, cx: &mut Cx) {
+        if self.busy {
+            return;
+        }
         let Some(tour) = self.guide.as_mut() else {
             return;
         };
@@ -48,6 +52,9 @@ impl Shell {
     }
 
     pub(super) fn guide_key(&mut self, key: &str, w: &mut Window, cx: &mut Cx) {
+        if self.busy {
+            return;
+        }
         let Some(tour) = self.guide.as_mut() else {
             return;
         };
@@ -74,9 +81,9 @@ impl Shell {
             "enter" | "right" => {
                 if let Some(next) = step.next() {
                     tour.go(next);
-                } else {
-                    tour.finish();
-                    self.close_guide(w, cx);
+                } else if tour.administrator.is_none() || (key == "enter" && tour.body_ready()) {
+                    // Arrow navigation alone never commits a permission choice.
+                    self.finish_guide(cx);
                 }
             }
             _ => {}
@@ -193,128 +200,43 @@ impl Shell {
     fn welcome_body(&self, step: Guide, tour: &Tour, cx: &Cx) -> Div {
         let c = self.c;
         let ready = tour.body_ready() && step == tour.step;
-        let (title, copy) = match step {
-            Guide::Welcome => (
+        let section = |title: &'static str, copy: &'static str| {
+            stack()
+                .w_full()
+                .gap(px(10.))
+                .child(strong(title, 23., c.text))
+                .child(text(copy, 14., c.muted))
+        };
+        match step {
+            Guide::Welcome => section(
                 self.t("欢迎使用 WinOrdo", "Welcome to WinOrdo"),
                 self.t(
                     "随时把桌面应用图标拖进窗口，就能查看它的后台服务。",
                     "Drop a desktop shortcut here to see the app’s services.",
                 ),
-            ),
-            Guide::Explore => (
+            )
+            .child(strong("界面语言  /  Language", 13., c.text).mt_2())
+            .child(self.languages(ready, cx))
+            .child(strong(self.t("外观", "Appearance"), 13., c.text).mt_2())
+            .child(self.themes(ready, cx))
+            .child(self.motion_options(cx).mt_2()),
+            Guide::Explore => section(
                 self.t("先解决哪个问题？", "Where would you like to start?"),
                 self.t(
                     "可选一项，完成引导后直接打开。再次点击可取消。",
                     "Choose a starting point, or skip. Click again to deselect.",
                 ),
+            )
+            .child(self.goal_cards(ready, cx))
+            .child(
+                line()
+                    .h(px(25.))
+                    .child(text(self.t("紧凑列表", "Compact rows"), 13., c.text))
+                    .child(spacer())
+                    .child(self.dense_switch(cx).tab_stop(ready)),
             ),
-            Guide::Safety => (
-                self.t("预览后再决定", "Review before applying"),
-                self.t(
-                    "系统优化仅提供建议。更改服务或任务前，需要你确认。",
-                    "Changes to services and tasks need your confirmation.",
-                ),
-            ),
-        };
-        let mut body = stack()
-            .w_full()
-            .gap(px(10.))
-            .child(strong(title, 23., c.text))
-            .child(text(copy, 14., c.muted));
-        match step {
-            Guide::Welcome => {
-                body = body
-                    .child(strong("界面语言  /  Language", 13., c.text).mt_2())
-                    .child(self.languages(ready, cx))
-                    .child(strong(self.t("外观", "Appearance"), 13., c.text).mt_2())
-                    .child(self.themes(ready, cx))
-                    .child(self.motion_options(cx).mt_2());
-            }
-            Guide::Explore => {
-                body = body.child(self.goal_cards(ready, cx)).child(
-                    line()
-                        .h(px(25.))
-                        .child(text(self.t("紧凑列表", "Compact rows"), 13., c.text))
-                        .child(spacer())
-                        .child(self.dense_switch(cx).tab_stop(ready)),
-                );
-            }
-            Guide::Safety => {
-                let mut rows = [
-                    (
-                        I::Waypoints,
-                        c.accent,
-                        self.t("核对影响范围", "Check dependencies"),
-                        self.t(
-                            "停止服务前，先查看哪些服务依赖它。",
-                            "See what depends on a service before stopping it.",
-                        ),
-                    ),
-                    (
-                        I::ShieldCheck,
-                        c.good,
-                        self.t("明确确认后才执行", "Confirm each change"),
-                        self.t(
-                            "核对目标、命令和账户，按 Esc 可退出预览。",
-                            "Review the target, command and account. Esc cancels.",
-                        ),
-                    ),
-                    (
-                        I::Archive,
-                        c.violet,
-                        self.t("在配置快照中回看", "Check your snapshots"),
-                        self.t(
-                            "修改前自动备份配置。已执行的程序无法撤回。",
-                            "Backups restore configuration. They cannot undo a run.",
-                        ),
-                    ),
-                ];
-                if let Some(goal) = tour.choice {
-                    rows[0] = goal.next_step(self);
-                }
-                for (icon_name, color, label, note) in rows {
-                    body = body.child(
-                        line()
-                            .gap_3()
-                            .mt_1()
-                            .items_start()
-                            .child(
-                                line()
-                                    .size(px(33.))
-                                    .flex_shrink_0()
-                                    .justify_center()
-                                    .rounded(px(10.))
-                                    .bg(color.alpha(0.1))
-                                    .child(icon(icon_name, 18., color)),
-                            )
-                            .child(
-                                stack()
-                                    .gap(px(2.))
-                                    .flex_1()
-                                    .child(strong(label, 14., c.text))
-                                    .child(text(note, 12., c.muted)),
-                            ),
-                    );
-                }
-                body = body.child(
-                    line()
-                        .gap_2()
-                        .child(
-                            text(
-                                self.t(
-                                    "自动检查更新（仅查询 GitHub 版本号）",
-                                    "Check GitHub for updates automatically",
-                                ),
-                                13.,
-                                c.text,
-                            )
-                            .flex_1(),
-                        )
-                        .child(self.update_switch("guide-update-check", cx).tab_stop(ready)),
-                );
-            }
+            Guide::Safety => self.safety_body(tour, ready, cx),
         }
-        body
     }
 
     fn guide_art(&self, frame: Frame) -> Div {
@@ -619,7 +541,14 @@ impl Shell {
         actions = actions.child(spacer()).child(
             self.button(
                 "guide-next",
-                if last {
+                if last
+                    && tour.admin_choice(self.request_admin_on_start(), self.elevated())
+                        == AdminChoice::RequestNow
+                {
+                    self.t("授权并继续", "Authorize and continue")
+                } else if last && tour.administrator.is_some() {
+                    self.t("保存并继续", "Save and continue")
+                } else if last {
                     tour.choice.map_or_else(
                         || self.t("开始使用", "Get started"),
                         |goal| goal.caption(self),
@@ -634,7 +563,7 @@ impl Shell {
                 }),
                 Tone::Primary,
                 cx,
-                |s, w, cx| s.guide_key("right", w, cx),
+                |s, w, cx| s.guide_key("enter", w, cx),
             )
             .focusable()
             .tab_stop(visible)
@@ -647,9 +576,24 @@ impl Shell {
             .px(px(28.))
             .py(px(20.))
             .gap(px(15.))
-            .child(head)
-            .child(self.guide_pages(tour, cx))
-            .child(actions);
+            .when_else(
+                self.busy,
+                |v| {
+                    v.items_center()
+                        .justify_center()
+                        .child(icon(I::ShieldCheck, 32., c.accent))
+                        .child(strong(
+                            self.t("正在等待 Windows 确认…", "Waiting for Windows…"),
+                            17.,
+                            c.text,
+                        ))
+                },
+                |v| {
+                    v.child(head)
+                        .child(self.guide_pages(tour, cx))
+                        .child(actions)
+                },
+            );
         let panel = line()
             .relative()
             .top(px(22. * (1. - frame.visibility)))

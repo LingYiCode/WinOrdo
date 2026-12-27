@@ -25,10 +25,19 @@ enum Phase {
     Still,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AdminChoice {
+    Unchanged,
+    Save(bool),
+    RequestNow,
+}
+
 pub(in crate::ui) struct Tour {
     pub step: Guide,
     pub(super) choice: Option<Goal>,
     pub(super) destination: Option<Goal>,
+    pub(super) administrator: Option<bool>,
+    pub(super) ordinary_launch: bool,
     phase: Phase,
     started: Option<Instant>,
     from: Frame,
@@ -46,6 +55,8 @@ impl Tour {
             step: Guide::Welcome,
             choice: None,
             destination: None,
+            administrator: None,
+            ordinary_launch: winordo::native::elevation::ordinary_launch(),
             phase: Phase::Open,
             started: None,
             from: frame,
@@ -76,6 +87,21 @@ impl Tour {
         if self.step == Guide::Explore && !self.closing() {
             self.choice = (self.choice != Some(goal)).then_some(goal);
             self.preview();
+        }
+    }
+
+    // F1 may replay the guide after a cancelled startup prompt. Only changing
+    // the switch and explicitly finishing can authorize another request.
+    pub(super) fn admin_choice(&self, saved: bool, elevated: Option<bool>) -> AdminChoice {
+        if self.step != Guide::Safety || self.closing() {
+            return AdminChoice::Unchanged;
+        }
+        match self.administrator.filter(|value| *value != saved) {
+            Some(true) if self.ordinary_launch && elevated == Some(false) => {
+                AdminChoice::RequestNow
+            }
+            Some(value) => AdminChoice::Save(value),
+            None => AdminChoice::Unchanged,
         }
     }
 

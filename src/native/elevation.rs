@@ -120,12 +120,21 @@ pub enum Outcome {
 
 static LAST_REQUEST: Mutex<Option<Outcome>> = Mutex::new(None);
 
+fn no_arguments(mut args: impl Iterator<Item = OsString>) -> bool {
+    args.next().is_none()
+}
+
+/// A file drop or marked launch can opt in for next time, but never relaunch.
+pub fn ordinary_launch() -> bool {
+    no_arguments(env::args_os().skip(1))
+}
+
 fn eligibility(
-    mut args: impl Iterator<Item = OsString>,
+    args: impl Iterator<Item = OsString>,
     elevated: Option<bool>,
 ) -> Result<(), Outcome> {
     // Never retry a marked launch, elevate a file drop or affect --no-activate tests.
-    if args.next().is_some() {
+    if !no_arguments(args) {
         return Err(Outcome::Skipped);
     }
     match elevated {
