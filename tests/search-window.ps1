@@ -634,6 +634,21 @@ public static class WinOrdoSearchTest {
                 Key(child,13);
                 if (heading()!=services) throw new Exception("A space changed the Quick jump destination.");
 
+                // Compare the unfocused search field, independent of installed services.
+                Func<long> query = () => Region(child,324,15,165,20);
+                long blank = query();
+                click(440,25);
+                foreach (char c in "network") Send(child,0x102,c,1);
+                click(121,73); // Select the current Services tab again.
+                long filtered = query();
+                if (filtered==blank) throw new Exception("The Services tab lost the search filter.");
+                click(670,25);
+                Key(child,9);
+                if (selected(0) || !selected(1)) throw new Exception("Expected Services in Quick jump.");
+                Key(child,13);
+                if (heading()!=services || query()!=filtered)
+                    throw new Exception("Quick jump reset the current Services filter.");
+
                 click(255,73); // Calendar, month view
                 Func<long> date = () => Region(child,611,161,90,20);
                 long today = date();
@@ -972,7 +987,7 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $data 'frame-metrics.json'))) { throw 'Build with --features frame-metrics.' }
         [pscustomobject]@{ OverviewVisible=$true; AboutVisible=$true; NotesPaging=$true; ProjectLinks=6; GuideTheme=$true; GuideMotion=$true }
     } elseif ($CheckShortcuts) {
-        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickSpace=$true; QuickEscape=$true; QuickFocus=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
+        [pscustomobject]@{ QuickTab=$true; QuickPageDown=$true; QuickInput=$true; QuickSpace=$true; QuickEscape=$true; QuickFocus=$true; SamePageFilter=$true; CalendarArrows=$true; CalendarPageUp=$true; CalendarHome=$true; EditorCancel=$true; EditorFocus=$true; GuideKeyboard=$true }
     } elseif ($CheckCpu) {
         [pscustomobject]@{ CpuScope=$true; Pause=$true; Filter=$true; Cancel=$true; Ranking=$true; CountdownProcessCpuPercent=[Math]::Round($cpu,3) }
     } elseif ($CheckSettings) {

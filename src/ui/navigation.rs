@@ -127,6 +127,14 @@ impl Shell {
         }
     }
 
+    // Plain page shortcuts behave like clicking a tab. Targeted jumps and
+    // investigations still use navigate to start with a fresh filter.
+    pub(super) fn switch_page(&mut self, page: Page, w: &mut Window, cx: &mut Cx) {
+        if self.page != page {
+            self.navigate(page, w, cx);
+        }
+    }
+
     pub(super) fn navigate(&mut self, page: Page, w: &mut Window, cx: &mut Cx) {
         if self.page != page {
             self.visits.push(self.current_view(cx));
@@ -285,11 +293,7 @@ impl Shell {
                     .key_binding(Some(Kbd::label(shortcut)))
                     .build(w, cx)
             })
-            .on_click(cx.listener(move |s, _, w, cx| {
-                if s.page != page {
-                    s.navigate(page, w, cx);
-                }
-            }))
+            .on_click(cx.listener(move |s, _, w, cx| s.switch_page(page, w, cx)))
     }
 
     pub(super) fn navigation(

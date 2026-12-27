@@ -468,7 +468,7 @@ impl Palette {
                 {
                     shell.lookup_program(&query, w, cx);
                 }
-                Some(Entry::Page(p)) => shell.navigate(*p, w, cx),
+                Some(Entry::Page(p)) => shell.switch_page(*p, w, cx),
                 Some(Entry::Setting(section)) => shell.open_setting(*section, w, cx),
                 Some(Entry::Service { name, .. }) => {
                     shell.jump(Target::Service(name.clone()), w, cx)

@@ -832,7 +832,7 @@ impl Shell {
         } else if key.modifiers.control
             && let Ok(i @ 1..=8) = key.key.parse::<usize>()
         {
-            self.navigate(NAV[i - 1], w, cx);
+            self.switch_page(NAV[i - 1], w, cx);
         } else if self.page == Page::Graph && self.graph.browsing() {
             if !self.link_key(key, w, cx) {
                 return;
