@@ -71,6 +71,30 @@ fn task_commands(items: &[&Task]) -> Vec<Action> {
     .collect()
 }
 
+// Keep execution on the left and scheduling on the right, including a
+// mixed selection that offers both commands in either column.
+#[derive(Default)]
+struct TaskControls {
+    execution: Vec<Action>,
+    scheduling: Vec<Action>,
+    can_delete: bool,
+}
+
+impl TaskControls {
+    fn for_tasks(items: &[&Task]) -> Self {
+        let mut controls = Self::default();
+        for action in task_commands(items) {
+            match action {
+                Action::RunTask | Action::StopTask => controls.execution.push(action),
+                Action::Enable(_) => controls.scheduling.push(action),
+                Action::DeleteTask => controls.can_delete = true,
+                _ => {}
+            }
+        }
+        controls
+    }
+}
+
 impl Shell {
     pub(super) fn trigger_name<'a>(&self, kind: &'a str) -> &'a str {
         match kind {
@@ -138,13 +162,16 @@ impl Shell {
     }
 
     fn actions(&self, commands: Vec<Action>, cx: &Cx) -> Option<Div> {
-        if commands.is_empty() {
-            return None;
+        let task = matches!(
+            commands.first()?,
+            Action::RunTask | Action::StopTask | Action::Enable(_)
+        );
+        let mut group = if task {
+            stack().flex_1()
+        } else {
+            line().flex_wrap().flex_shrink_0()
         }
-        let mut group = line()
-            .flex_wrap()
-            .gap(px(design::BUTTON_GAP))
-            .flex_shrink_0();
+        .gap(px(design::BUTTON_GAP));
         for op in commands {
             let (label, ico, tone) = match op {
                 Action::Start => (self.t("启动", "Start"), I::Play, Tone::Primary),
@@ -157,19 +184,10 @@ impl Shell {
                 Action::RunTask => (self.t("立即运行", "Run now"), I::Play, Tone::Primary),
                 Action::Enable(true) => (self.t("启用", "Enable"), I::CircleCheck, Tone::Neutral),
                 Action::Enable(false) => (self.t("禁用", "Disable"), I::Ban, Tone::Neutral),
-                Action::DeleteTask => (self.t("删除", "Delete"), I::Delete, Tone::Danger),
-                Action::Startup(_) | Action::WriteTask(_) => continue,
+                Action::DeleteTask | Action::Startup(_) | Action::WriteTask(_) => continue,
             };
-            let id = if op == Action::Enable(false) {
-                "disable"
-            } else {
-                op.label()
-            };
-            if op == Action::DeleteTask {
-                group = group.child(spacer());
-            }
             group = group.child(
-                self.button(id, label, Some(ico), tone, cx, move |s, _, _| {
+                self.button(op.label(), label, Some(ico), tone, cx, move |s, _, _| {
                     s.propose(op.clone())
                 })
                 .focusable()
@@ -178,10 +196,58 @@ impl Shell {
                     button.focus_visible(|style| style.border_color(self.c.text))
                 })
                 .px(px(8.))
+                .when(task && self.short, |el| el.h(px(28.)))
                 .map(reveal_on_focus),
             );
         }
         Some(group)
+    }
+
+    fn task_actions(&self, items: &[&Task], cx: &Cx) -> (Option<Div>, bool) {
+        let controls = TaskControls::for_tasks(items);
+        let Some(scheduling) = self.actions(controls.scheduling, cx) else {
+            return (None, controls.can_delete);
+        };
+        let execution = self.actions(controls.execution, cx).unwrap_or_else(|| {
+            line().flex_1().justify_center().child(text(
+                self.t("当前不可运行", "Not ready to run"),
+                design::CAPTION,
+                self.c.muted,
+            ))
+        });
+        let actions = line()
+            .w_full()
+            .items_stretch()
+            .flex_shrink_0()
+            .gap(px(design::BUTTON_GAP))
+            .child(execution)
+            .child(scheduling);
+        (Some(actions), controls.can_delete)
+    }
+
+    fn task_delete(&self, batch: bool, cx: &Cx) -> Div {
+        let label = if batch {
+            self.t("删除选中任务", "Delete selected tasks")
+        } else {
+            self.t("删除任务", "Delete task")
+        };
+        stack()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .child(self.divider())
+            .child(
+                self.button(
+                    Action::DeleteTask.label(),
+                    label,
+                    Some(I::Delete),
+                    Tone::Danger,
+                    cx,
+                    |s, _, _| s.propose(Action::DeleteTask),
+                )
+                .focusable()
+                .tab_stop(true)
+                .map(reveal_on_focus),
+            )
     }
 
     fn startup_buttons(&self, current: Option<Startup>, cx: &Cx) -> Div {
@@ -287,20 +353,31 @@ impl Shell {
             .tooltip(move |w, cx| Tooltip::new(copy).build(w, cx))
             .map(reveal_on_focus),
         );
+        let fit = |id: &'static str, full: &str, label: Div| {
+            if service || !self.short {
+                return label.into_any_element();
+            }
+            let full = full.to_owned();
+            truncate_identifier(label)
+                .id(id)
+                .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
+                .into_any_element()
+        };
         stack()
             .flex_shrink_0()
             .gap(px(3.))
             .child(tools)
-            .child(
+            .child(fit(
+                "task-detail-name",
+                title,
                 c.matched_text(title.to_owned(), &self.query, 16., c.text)
                     .font_weight(gpui::FontWeight::SEMIBOLD),
-            )
+            ))
             .when(!subtitle.is_empty() && title != subtitle, |heading| {
-                heading.child(c.matched_text(
-                    subtitle.to_owned(),
-                    &self.query,
-                    design::CAPTION,
-                    c.muted,
+                heading.child(fit(
+                    "task-detail-path",
+                    subtitle,
+                    c.matched_text(subtitle.to_owned(), &self.query, design::CAPTION, c.muted),
                 ))
             })
     }
@@ -466,13 +543,15 @@ impl Shell {
         let mut panel = stack()
             .p(px(14.))
             .gap(px(10.))
+            .when(self.short, |el| el.pt(px(8.)).gap(px(design::BUTTON_GAP)))
             .flex_shrink_0()
             .child(self.item_heading(t.state, t.name(), &t.path, false, cx));
-        if let Some(e) = &t.config_error {
+        let can_delete = if let Some(e) = &t.config_error {
             panel = panel.child(text(e.clone(), 12., c.warn));
-        }
-        if t.config_error.is_none() {
-            panel = panel.children(self.actions(task_commands(&[t]), cx)).child(
+            false
+        } else {
+            let (actions, deletable) = self.task_actions(&[t], cx);
+            panel = panel.children(actions).child(
                 line()
                     .gap(px(design::BUTTON_GAP))
                     .child(
@@ -488,6 +567,7 @@ impl Shell {
                         .tab_stop(true)
                         .flex_1()
                         .px(px(6.))
+                        .when(self.short, |el| el.h(px(28.)))
                         .map(reveal_on_focus),
                     )
                     .child(
@@ -503,10 +583,12 @@ impl Shell {
                         .tab_stop(true)
                         .flex_1()
                         .px(px(6.))
+                        .when(self.short, |el| el.h(px(28.)))
                         .map(reveal_on_focus),
                     ),
             );
-        }
+            deletable
+        };
         panel = panel
             .child(self.divider())
             .child(self.property(
@@ -571,6 +653,7 @@ impl Shell {
                 .tab_stop(true)
                 .map(reveal_on_focus),
             )
+            .when(can_delete, |el| el.child(self.task_delete(false, cx)))
     }
     fn copy_selected(&mut self, cx: &mut Cx) {
         if let Some(t) = &self.selected {
@@ -583,14 +666,14 @@ impl Shell {
         if !self.checked.is_empty() {
             let service = self.page == Page::Services;
             let names: BTreeSet<_> = self.checked.iter().map(Target::name).collect();
-            let commands = if service {
+            let (actions, can_delete) = if service {
                 let selected = self
                     .data
                     .services
                     .iter()
                     .filter(|s| names.contains(s.name.as_str()))
                     .collect::<Vec<_>>();
-                service_commands(&selected)
+                (self.actions(service_commands(&selected), cx), false)
             } else {
                 let selected = self
                     .data
@@ -598,7 +681,7 @@ impl Shell {
                     .iter()
                     .filter(|t| names.contains(t.path.as_str()))
                     .collect::<Vec<_>>();
-                task_commands(&selected)
+                self.task_actions(&selected, cx)
             };
             let mut panel = stack()
                 .p(px(14.))
@@ -633,7 +716,7 @@ impl Shell {
                         ),
                 )
                 .child(self.divider())
-                .children(self.actions(commands, cx));
+                .children(actions);
             if service {
                 panel = panel.child(self.startup_buttons(None, cx));
             }
@@ -651,6 +734,7 @@ impl Shell {
                     .tab_stop(true)
                     .map(reveal_on_focus),
                 )
+                .when(can_delete, |el| el.child(self.task_delete(true, cx)))
                 .child(self.divider())
                 .children(
                     self.checked
@@ -725,6 +809,45 @@ mod tests {
             service_commands(&[&running, &paused]),
             [Action::Restart, Action::Pause, Action::Resume, Action::Stop]
         );
+    }
+
+    #[test]
+    fn task_columns_never_mix_deletion_with_control_or_scheduling() {
+        let ready = Task {
+            enabled: Some(true),
+            state: State::Ready,
+            xml: Some("<Task/>".into()),
+            ..Task::default()
+        };
+        let running = Task {
+            state: State::Running,
+            ..ready.clone()
+        };
+        let disabled = Task {
+            enabled: Some(false),
+            state: State::Disabled,
+            ..ready.clone()
+        };
+        let blocked = Task {
+            xml: None,
+            ..ready.clone()
+        };
+
+        let single = TaskControls::for_tasks(&[&disabled]);
+        assert!(single.execution.is_empty());
+        assert_eq!(single.scheduling, [Action::Enable(true)]);
+        assert!(single.can_delete);
+        let mixed = TaskControls::for_tasks(&[&ready, &running, &disabled]);
+        assert_eq!(mixed.execution, [Action::RunTask, Action::StopTask]);
+        assert_eq!(
+            mixed.scheduling,
+            [Action::Enable(true), Action::Enable(false)]
+        );
+        assert!(mixed.can_delete);
+        let restricted = TaskControls::for_tasks(&[&running, &blocked]);
+        assert_eq!(restricted.execution, [Action::StopTask]);
+        assert_eq!(restricted.scheduling, [Action::Enable(false)]);
+        assert!(!restricted.can_delete);
     }
 
     #[test]
