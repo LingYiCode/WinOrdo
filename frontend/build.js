@@ -1,6 +1,7 @@
 // The desktop application reads compiled constants and never needs a JS runtime.
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { compile } from "./design.ts";
+import { publish } from "./publish.js";
 
 const source = new URL("theme.css", import.meta.url);
 const target = new URL("generated.rs", import.meta.url);
@@ -47,14 +48,7 @@ if (current === result) {
 } else if (process.argv.includes("--check")) {
   throw new Error("Native styles are stale. Run npm --prefix frontend run build.");
 } else {
-  // Publish a complete module in one rename so readers never see a partial write.
   const temporary = new URL(`generated.rs.${process.pid}.tmp`, import.meta.url);
-  try {
-    writeFileSync(temporary, result, { flag: "wx" });
-    renameSync(temporary, target);
-  } catch (error) {
-    if (error.code !== "EEXIST") rmSync(temporary, { force: true });
-    throw error;
-  }
+  await publish(temporary, target, result);
   console.log("Updated frontend/generated.rs");
 }

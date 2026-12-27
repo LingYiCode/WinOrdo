@@ -9,11 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { publish } from "./publish.js";
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "winordo styles-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
-  for (const file of ["package.json", "build.js", "watch.js", "design.ts", "theme.css"])
+  for (const file of ["package.json", "build.js", "publish.js", "watch.js", "design.ts", "theme.css"])
     copyFileSync(new URL(file, import.meta.url), join(cwd, file));
   const target = join(cwd, "generated.rs");
   const source = join(cwd, "theme.css");
@@ -22,6 +23,52 @@ function fixture(t) {
   const build = (...args) => spawnSync(process.execPath, ["build.js", ...args], { cwd, encoding: "utf8" });
   return { cwd, source, target, css, output, build };
 }
+
+test("Windows file locks delay publication without disturbing the last good module", async t => {
+  const { target, output } = fixture(t);
+  const temporary = target + ".tmp";
+  writeFileSync(target, "old");
+  const locks = ["EPERM", "EBUSY", "EACCES"];
+  const waits = [];
+  await publish(temporary, target, "new", {
+    platform: "win32",
+    wait: ms => waits.push(ms),
+    replace(from, to) {
+      assert.equal(output(), "old");
+      assert.equal(readFileSync(from, "utf8"), "new");
+      if (locks.length) throw Object.assign(new Error("locked"), { code: locks.shift() });
+      renameSync(from, to);
+    },
+  });
+  assert.deepEqual(waits, [10, 20, 40]);
+  assert.equal(output(), "new");
+  assert.ok(!existsSync(temporary));
+});
+
+test("publication bounds Windows retries, propagates other errors and cleans only its own file", async t => {
+  const { target, output } = fixture(t);
+  const temporary = target + ".tmp";
+  writeFileSync(target, "old");
+  for (const [platform, code, limit] of [["win32", "EPERM", 6], ["win32", "EINVAL", 1], ["linux", "EPERM", 1]]) {
+    const failure = Object.assign(new Error(code), { code });
+    let attempts = 0;
+    await assert.rejects(publish(temporary, target, "new", {
+      platform,
+      wait: () => {},
+      replace() {
+        assert.ok(++attempts <= limit);
+        throw failure;
+      },
+    }), error => error === failure);
+    assert.equal(attempts, limit);
+    assert.equal(output(), "old");
+    assert.ok(!existsSync(temporary));
+  }
+  writeFileSync(temporary, "another writer");
+  await assert.rejects(publish(temporary, target, "new"), { code: "EEXIST" });
+  assert.equal(readFileSync(temporary, "utf8"), "another writer");
+  assert.equal(output(), "old");
+});
 
 test("checking missing or stale styles never creates or repairs the output", t => {
   const { target, build, output } = fixture(t);

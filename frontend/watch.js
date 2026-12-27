@@ -10,7 +10,7 @@ function build() {
 
 // Poll only the inputs. This also catches file replacements on Windows mounts in WSL.
 let pending;
-for (const file of ["theme.css", "design.ts", "build.js"]) {
+for (const file of ["theme.css", "design.ts", "build.js", "publish.js"]) {
   watchFile(new URL(file, import.meta.url), { interval: 250 }, () => {
     clearTimeout(pending);
     pending = setTimeout(build, 75);
