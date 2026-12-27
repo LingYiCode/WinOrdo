@@ -76,7 +76,7 @@
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [Windows 安装版 EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | 运行安装向导，之后从开始菜单打开。升级时先退出旧版，再运行新版安装程序。 |
+| [Windows 安装版 EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | 用当前账户双击安装包，选择可写目录，之后从开始菜单打开。升级前先退出旧版。 |
 | [Windows 便携版 ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | 完整解压到可写目录，双击 `WinOrdo.exe`。更新时保留原目录里的 `winordo-data`。 |
 | [Linux 安装版 DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb) | 在兼容的 Debian 或 Ubuntu 上安装后，从应用菜单打开。 |
 | [Linux 便携版 tar.gz](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz) | 解压后运行 `./winordo`。无桌面环境可用 `./winordo --list` 只读查询。 |
@@ -87,13 +87,21 @@ Linux 版在 Ubuntu 24.04 上构建。可切换系统和当前用户，查看失
 
 [Windows 校验清单](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [所有版本](https://github.com/LingYiCode/WinOrdo/releases) · [首次使用](docs/guide.md#安装与首次使用)
 
-Windows 版当前源码还提供[关于与更新](docs/guide.md#关于与更新)。按 `Ctrl+9` 查看版本、手动检查更新或关闭自动检查。已发布的 v0.2.5 安装版和便携版尚未包含此功能。
+### Windows 测试构建
+
+以下功能适用于 `main` 分支和对应测试包。上方 v0.2.5 正式版下载仍保留原有安装向导和界面。
+
+- **安装目录**　升级时沿用上次目录。若无法写入，点“使用当前用户默认目录”回到 `%LOCALAPPDATA%\Programs\WinOrdo`，或选择其他可写位置。若组织策略限制安装或运行，请联系管理员。
+- **启动权限**　默认关闭。在首次引导末页开启并点“授权并继续”，Windows 允许后会重启 WinOrdo。首次取消会撤回刚开启的选项。以后每次正常启动都需要 UAC 确认或管理员凭据，取消后仅本次以普通权限运行。
+- **权限与数据**　按 `Ctrl+K` 搜“管理员”或“UAC”，按 `Enter` 定位启动开关，可随时关闭。若使用了另一管理员账户，下次取消 UAC 后再改原账户的偏好。详见[安装与首次使用](docs/guide.md#安装与首次使用)。
+- **[关于与更新](docs/guide.md#关于与更新)**　按 `Ctrl+9` 查看版本、手动检查更新或关闭自动检查。
 
 ## Windows 权限与隐私
 
 - **先用普通权限打开。** 拖入文件只查询关联信息，不会运行该文件。受保护的服务、任务或日志可能无法读取，界面会提示访问限制。
+- **测试版按账户记住选择。** `%LOCALAPPDATA%\WinOrdo\elevation.toml` 仅记录当前账户选择请求授权的程序路径。带参数启动或把文件拖到 `WinOrdo.exe` 上会跳过启动授权。
 - **核心功能离线运行。** 闪窗捕捉需手动开启，不读取窗口标题、屏幕内容或键盘输入。捕捉记录随窗口退出清除。
-- **修改前需要确认。** 快照能恢复服务启动类型或任务配置，无法撤销程序已经执行的操作。配置和历史以明文保存在程序旁的 `winordo-data`，分享前请移除账户、路径和敏感参数。
+- **修改前需要确认。** 快照能恢复服务启动类型或任务配置，无法撤销程序已经执行的操作。界面偏好和历史以明文保存在程序旁的 `winordo-data`，分享前请移除账户、路径和敏感参数。
 
 ## Windows 常用快捷键
 

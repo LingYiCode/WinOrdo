@@ -55,7 +55,7 @@ You can find a service even if you only know the app icon. Drop a desktop shortc
 
 | Package | How to use it |
 | --- | --- |
-| [Windows installer EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | Follow the wizard, then open WinOrdo from the Start menu. Close the previous version before upgrading. |
+| [Windows installer EXE](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-setup-x64.exe) | Run Setup under your own account, choose a writable folder and open WinOrdo from the Start menu. Close WinOrdo before upgrading. |
 | [Windows portable ZIP](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-windows-x64.zip) | Extract everything to a writable local folder and run `WinOrdo.exe`. Keep `winordo-data` when updating. |
 | [Linux DEB](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-amd64.deb) | Install on compatible Ubuntu or Debian systems, then launch WinOrdo from the application menu. |
 | [Linux tar.gz](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/WinOrdo-0.2.5-linux-x64.tar.gz) | Extract the archive and run `./winordo`. For a read-only terminal listing, run `./winordo --list`. |
@@ -70,13 +70,22 @@ Press `Ctrl+,` to focus the theme button under **Settings** at the top right, th
 
 [Windows SHA-256](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [Quick start in Chinese and English](quickstart.txt) · [Test results and limitations (Chinese)](verification.md)
 
-**Windows source builds** include **Settings → About** (`Ctrl+9`). Automatic checks start one minute after the welcome tour and run daily. You can turn them off during the tour or in About. WinOrdo checks the latest stable release on GitHub without uploading your inventory or installing updates. The published v0.2.5 Windows packages do not include this feature.
+### Windows test builds
+
+These features are available in builds from `main`. The v0.2.5 downloads above retain the original installer and interface.
+
+- **Installation folder.** Setup keeps your previous folder for upgrades. If you cannot write there, choose **Use my default folder** for `%LOCALAPPDATA%\Programs\WinOrdo` or browse to another writable folder. Contact your administrator if organization policy blocks installation or launch.
+- **Administrator access.** This option is off by default. On the last tour page, turn it on and choose **Authorize and continue**. Approval restarts WinOrdo. Cancelling this first request reverses the opt-in. Each later normal launch asks for Windows UAC consent or administrator credentials. Cancel to continue with standard access for that session.
+- **Settings → Access & data.** Press `Ctrl+K`, type `Administrator` or `UAC` and press `Enter` to find the startup switch. Press `Tab` to reach it. Changes apply on the next launch. If you used another administrator account, cancel UAC next time to change the original account's setting.
+- **Settings → About** (`Ctrl+9`). Daily checks for stable releases on GitHub start one minute after the tour. Turn them off in the tour or About. Checks never upload your inventory or install updates.
 
 ## Windows privacy and permissions
 
 Start as a standard user. Windows may restrict access to protected services, tasks and logs. Dropping a file reads its metadata without launching it. Core features work offline.
 
-Window tracing is opt-in. It keeps short-lived window events in memory without recording titles, screen contents or keystrokes. Settings, snapshots and history are stored in plaintext under `winordo-data` next to the executable. Remove sensitive paths, account names and arguments before sharing files.
+In `main` builds, opening WinOrdo with arguments or dropping a file onto `WinOrdo.exe` skips the startup request. `%LOCALAPPDATA%\WinOrdo\elevation.toml` stores only the executable paths for which this account opted in.
+
+Window tracing is opt-in. It keeps short-lived window events in memory without recording titles, screen contents or keystrokes. Interface preferences, snapshots and history are stored in plaintext under `winordo-data` next to the executable. Remove sensitive paths, account names and arguments before sharing files.
 
 ## Windows keyboard shortcuts
 
