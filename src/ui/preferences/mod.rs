@@ -470,13 +470,16 @@ impl Shell {
             .gap_2()
             .child(strong(section.label(self.en()), 19., c.text))
             .child(spacer())
-            .when(section == Section::Motion, |v| {
-                v.child(if cx.reduce_motion() {
-                    pill(self.t("已减少动效", "Reduced"), c.muted)
-                } else {
-                    pill(self.t("流畅动画", "Smooth"), c.accent)
-                })
-            })
+            .when(
+                section == Section::Motion && self.ui.reduced_motion.is_none(),
+                |v| {
+                    v.child(if cx.reduce_motion() {
+                        pill(self.t("已减少动效", "Reduced"), c.muted)
+                    } else {
+                        pill(self.t("流畅动画", "Smooth"), c.accent)
+                    })
+                },
+            )
             .when(section == Section::Refresh, |v| {
                 v.child(if self.prefs.refresh_seconds == 0 {
                     pill(self.t("手动模式", "Manual"), c.muted)

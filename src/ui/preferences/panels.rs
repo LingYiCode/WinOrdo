@@ -241,16 +241,16 @@ impl Shell {
         let c = self.c;
         let label = match self.ui.reduced_motion {
             None => self.t(
-                "跟随 Windows 的“动画效果”。切回 WinOrdo 时会重新检查。",
-                "Checks Windows animation effects when you return to WinOrdo.",
+                "切回 WinOrdo 时同步 Windows 的动画设置。",
+                "Rechecks Windows animation effects when you return.",
             ),
             Some(false) => self.t(
-                "鼠标点击切页时平滑过渡，键盘切页时立即显示。",
-                "Mouse clicks animate page changes. Keyboard navigation is instant.",
+                "鼠标切页时平滑过渡，键盘切页时立即显示。",
+                "Clicks animate page changes. Keyboard navigation is instant.",
             ),
             Some(true) => self.t(
-                "鼠标和键盘都能即时切页，保留选中状态和焦点提示。",
-                "Pages switch instantly. Selection and focus indicators stay visible.",
+                "切页即时生效，保留选中状态和焦点提示。",
+                "Pages switch instantly. Selection and focus stay visible.",
             ),
         };
         let selector = self.choice(
@@ -263,57 +263,19 @@ impl Shell {
                 s.choose_motion(i, cx);
             },
         );
-        let switch = self.t("切换预览", "Switch preview");
-        let preview = stack()
-            .flex_shrink_0()
-            .w_full()
-            .rounded(px(11.))
-            .bg(c.nav)
-            .gap(px(if self.short { 9. } else { 17. }))
-            .p(px(if self.short { 12. } else { 19. }))
-            .child(
-                line()
-                    .gap_2()
-                    .child(icon(I::PanelsTopLeft, 17., c.accent))
-                    .child(strong(self.t("切页预览", "Page preview"), 14., c.text))
-                    .child(text(self.t("示例数据", "Sample data"), 12., c.muted))
-                    .child(spacer())
-                    .child(
-                        self.button(
-                            "toggle-example",
-                            switch,
-                            Some(I::ArrowRightLeft),
-                            Tone::Neutral,
-                            cx,
-                            |s, _, _| s.preferences.demo = !s.preferences.demo,
-                        )
-                        .role(Role::Button)
-                        .aria_label(switch)
-                        .focusable()
-                        .tab_stop(true)
-                        .focus_visible(move |v| v.border_color(c.accent))
-                        .map(reveal_on_focus),
-                    ),
-            )
-            .child(self.motion_example(w, cx));
         stack()
             .flex_shrink_0()
             .w_full()
-            .gap(px(if self.short { 12. } else { 19. }))
+            .gap(px(if self.short { 8. } else { 14. }))
+            .child(selector.map(reveal_on_focus))
             .child(
-                stack()
+                line()
                     .gap_2()
-                    .child(selector.map(reveal_on_focus))
-                    .child(text(label, 13., c.muted)),
+                    .child(text(label, 13., c.muted).flex_1())
+                    .child(Kbd::label("← →"))
+                    .child(text(self.t("切换动效", "Change motion"), 13., c.muted)),
             )
-            .child(preview)
-            .child(self.note(
-                I::Keyboard,
-                self.t(
-                    "按 ← → 切换动效，按 Enter 预览切页。",
-                    "Use ← → to change motion and Enter to preview.",
-                ),
-            ))
+            .child(self.motion_example(w, cx))
     }
 
     fn motion_example(&self, w: &mut Window, cx: &mut Cx) -> Div {
@@ -328,12 +290,15 @@ impl Shell {
             cx,
         );
         let width = if self.short { 99. } else { 116. };
+        let sample = self.t("示例数据", "Sample data");
         let mut tabs = line()
-            .w_full()
-            .h(px(if self.short { 36. } else { 44. }))
+            .id("preview-tabs")
+            .role(Role::TabList)
+            .aria_label(sample)
+            .w(px(2. * width))
+            .h_full()
+            .flex_shrink_0()
             .relative()
-            .border_b_1()
-            .border_color(c.line)
             .child(
                 div()
                     .absolute()
@@ -410,10 +375,41 @@ impl Shell {
                 pages = pages.child(page);
             }
         }
+        let switch = self
+            .button(
+                "toggle-example",
+                self.t("切换预览", "Switch preview"),
+                None,
+                Tone::Neutral,
+                cx,
+                |s, _, _| s.preferences.demo = !s.preferences.demo,
+            )
+            .aria_keyshortcuts("Enter")
+            .aria_description(if active {
+                self.t("当前显示计划任务示例", "Showing sample tasks")
+            } else {
+                self.t("当前显示服务示例", "Showing sample services")
+            })
+            .focusable()
+            .tab_stop(true)
+            .child(Kbd::label("Enter"))
+            .map(reveal_on_focus);
         self.panel()
             .flex_shrink_0()
             .overflow_hidden()
-            .child(tabs)
+            .child(
+                line()
+                    .h(px(if self.short { 44. } else { 50. }))
+                    .gap_3()
+                    .pr_2()
+                    .bg(c.nav)
+                    .border_b_1()
+                    .border_color(c.line)
+                    .child(tabs)
+                    .child(spacer())
+                    .child(text(sample, 13., c.muted))
+                    .child(switch),
+            )
             .child(pages)
     }
 

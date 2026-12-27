@@ -367,12 +367,13 @@ public static class WinOrdoSearchTest {
         ExpectFile(updates,"automatic = false");
         Key(child,36);
         Click(child,(int)(91*dpi),(int)(260*dpi));
-        long initial=Region(child,260,380,180,50);
+        Func<long> preview = () => Region(child,260,328,180,40); // First sample row
+        long initial=preview();
         Click(child,(int)(740*dpi),(int)(221*dpi));
         ExpectFile(prefs,"reduced_motion = true");
-        if(initial==Region(child,260,380,180,50)) throw new Exception("The motion preview did not change.");
+        if(initial==preview()) throw new Exception("The motion preview did not change.");
         Key(child,13);
-        if(initial!=Region(child,260,380,180,50)) throw new Exception("Enter did not switch the preview back.");
+        if(initial!=preview()) throw new Exception("Enter did not switch the preview back.");
         Key(child,37);
         ExpectFile(prefs,"reduced_motion = false");
         Key(child,37);
