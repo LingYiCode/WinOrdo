@@ -227,6 +227,58 @@ impl Desktop {
             Language::Zh => 104.,
             Language::En => 148.,
         };
+        let label = self.t("设置", "Settings");
+        let hint = self.t("设置 · 主题和语言", "Settings · Theme and language");
+        let settings = line()
+            .id("header-settings")
+            .role(gpui::Role::Group)
+            .aria_label(label)
+            .flex_shrink_0()
+            .gap_2()
+            .child(text(label, design::CONTROL_FONT_SIZE, c.subtle))
+            .child(div().w(px(1.)).h(px(16.)).bg(c.line))
+            .child(
+                self.button("theme", theme, Some(symbol), Tone::Quiet, cx, |s, w, cx| {
+                    s.prefs.theme = match s.prefs.theme {
+                        Theme::System => Theme::Dark,
+                        Theme::Dark => Theme::Light,
+                        Theme::Light => Theme::System,
+                    };
+                    s.theme(w, cx);
+                    s.save();
+                })
+                .aria_description(self.t("切换主题", "Change theme"))
+                .aria_keyshortcuts("Ctrl+,")
+                .when(self.confirmation.is_none(), |button| {
+                    button.track_focus(&self.theme_focus)
+                })
+                .tooltip(move |w, cx| {
+                    Tooltip::new(hint)
+                        .key_binding(Some(Kbd::label("Ctrl+,")))
+                        .build(w, cx)
+                })
+                .w(px(theme_width))
+                .justify_start(),
+            )
+            .child(
+                self.button(
+                    "language",
+                    self.t("English", "简体中文"),
+                    None,
+                    Tone::Quiet,
+                    cx,
+                    |s, w, cx| {
+                        s.prefs.language = if s.prefs.language == Language::Zh {
+                            Language::En
+                        } else {
+                            Language::Zh
+                        };
+                        s.localize(w, cx);
+                        s.save();
+                    },
+                )
+                .aria_description(self.t("切换至英语", "Switch to Simplified Chinese")),
+            );
         TitleBar::new()
             .h(px(design::TITLE_BAR_HEIGHT))
             .bg(c.surface)
@@ -240,39 +292,7 @@ impl Desktop {
                     .child(strong("WinOrdo", 17., c.text))
                     .child(text("systemd", design::BODY, c.subtle))
                     .child(spacer())
-                    .child(
-                        self.button("theme", theme, Some(symbol), Tone::Quiet, cx, |s, w, cx| {
-                            s.prefs.theme = match s.prefs.theme {
-                                Theme::System => Theme::Dark,
-                                Theme::Dark => Theme::Light,
-                                Theme::Light => Theme::System,
-                            };
-                            s.theme(w, cx);
-                            s.save();
-                        })
-                        .aria_description(self.t("切换主题", "Change theme"))
-                        .w(px(theme_width))
-                        .justify_start(),
-                    )
-                    .child(
-                        self.button(
-                            "language",
-                            self.t("English", "简体中文"),
-                            None,
-                            Tone::Quiet,
-                            cx,
-                            |s, w, cx| {
-                                s.prefs.language = if s.prefs.language == Language::Zh {
-                                    Language::En
-                                } else {
-                                    Language::Zh
-                                };
-                                s.localize(w, cx);
-                                s.save();
-                            },
-                        )
-                        .aria_description(self.t("切换至英语", "Switch to Simplified Chinese")),
-                    ),
+                    .child(settings),
             )
     }
 
@@ -1133,14 +1153,14 @@ impl Desktop {
                         c.accent,
                     )),
             )
-            .child(text(
+            .child(line().gap_2().child(Kbd::label("Ctrl+,")).child(text(
                 self.t(
-                    "在主窗口右上角切换主题和语言。",
-                    "Change theme and language in the top right.",
+                    "定位右上角的主题设置，按 Tab 移到语言。",
+                    "Focus theme at top right. Tab moves to language.",
                 ),
                 design::CONTROL_FONT_SIZE,
                 c.muted,
-            ))
+            )))
             .child(keys)
             .child(
                 line()

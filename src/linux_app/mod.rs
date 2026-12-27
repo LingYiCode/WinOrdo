@@ -220,6 +220,7 @@ struct Desktop {
     prefs: Preferences,
     colors: Colors,
     focus: FocusHandle,
+    theme_focus: FocusHandle,
     search: Entity<InputState>,
     scope: Scope,
     filter: Filter,
@@ -278,6 +279,7 @@ impl Desktop {
             dir,
             prefs,
             focus,
+            theme_focus: cx.focus_handle().tab_stop(true),
             search,
             colors: design::palette(false, Accent::Azure),
             scope: options.scope,
@@ -575,6 +577,11 @@ impl Desktop {
             return;
         }
         match key.key.as_str() {
+            "," | "comma" if key.modifiers == gpui::Modifiers::control() => {
+                if !e.is_held {
+                    self.theme_focus.focus(window, cx);
+                }
+            }
             "9" if key.modifiers == gpui::Modifiers::control() && !e.is_held => {
                 self.open_about(window, cx);
             }

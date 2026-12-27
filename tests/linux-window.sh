@@ -198,7 +198,7 @@ x11.XOpenDisplay.restype = x11.XGetImage.restype = c.c_void_p
 display = c.c_void_p(x11.XOpenDisplay(None))
 assert display
 
-def body(*keys, region=(156, 80, 440, 220)):
+def body(*keys, region=(156, 80, 440, 220), stride=4):
     assert int(subprocess.check_output(["xdotool", "getwindowfocus"])) == wid
     if keys:
         subprocess.run(["xdotool", "key", "--delay", "100", *keys], check=True)
@@ -208,7 +208,7 @@ def body(*keys, region=(156, 80, 440, 220)):
     image = c.c_void_p(x11.XGetImage(display, c.c_ulong(wid), *region, c.c_ulong(-1), 2))
     assert image
     try:
-        return [x11.XGetPixel(image, x, y) for y in range(0, height, 4) for x in range(0, width, 4)]
+        return [x11.XGetPixel(image, x, y) for y in range(0, height, stride) for x in range(0, width, stride)]
     finally:
         x11.XDestroyImage(image)
 
@@ -264,7 +264,7 @@ preview = ("ctrl+f", "Tab", "Tab", "Return")  # Enable
 initial = body()
 top = body(*preview)
 assert changed(initial, top), "Confirmation did not open"
-assert not changed(top, body("ctrl+9")), "About replaced the confirmation"
+assert not changed(top, body("ctrl+9", "ctrl+comma")), "A shortcut replaced the confirmation"
 body("ctrl+c")
 assert copied_text() == "24", "Confirmation captured the copy shortcut"
 bottom = body("Page_Down")
@@ -275,13 +275,26 @@ assert not changed(initial, body("Return")), "Enter did not cancel after scrolli
 assert not changed(top, body(*preview)), "Reopened confirmation kept a stale offset"
 assert not changed(initial, body("Escape")), "Escape did not close the confirmation"
 
-# About is local. It must trap keyboard input, then restore the editing position.
+# Compare thin focus borders against this window's normal Tab order.
+def settings(*keys):
+    return body(*keys, region=(395, 5, 350, 40), stride=1)
+
 calls = Path(os.environ["WINORDO_TEST_LOG"])
 before = calls.read_bytes()
+config = Path(os.environ["XDG_CONFIG_HOME"]) / "winordo/config.toml"
+saved = config.read_bytes()
+root, theme, language = settings(), settings("Tab"), settings("Tab")
+assert root != theme and theme != language and root != language, "Settings lack distinct keyboard focus"
+assert settings("ctrl+f", "ctrl+comma") == theme, "Ctrl+, did not move from search to theme"
+assert settings("Tab") == language, "Tab did not reach language after Ctrl+,"
+assert settings("ctrl+9", "ctrl+comma", "Escape") == language, "About lost the language button"
+assert config.read_bytes() == saved and calls.read_bytes() == before, "Focusing settings caused a change"
+
+# About is local. It must trap keyboard input, then restore the editing position.
 editing = body("ctrl+f", "w")
 about = body("ctrl+9")
 assert changed(editing, about), "Ctrl+9 did not open About from search"
-assert not changed(about, body("Tab", "shift+Tab", "F5", "ctrl+f", "b")), "About leaked input"
+assert not changed(about, body("Tab", "shift+Tab", "F5", "ctrl+comma", "ctrl+f", "b")), "About leaked input"
 assert not changed(editing, body("Escape")), "Escape did not return to search"
 body("w", "ctrl+f", "ctrl+c", "Escape")
 assert copied_text() == "ww", "About lost search focus or the insertion point"
