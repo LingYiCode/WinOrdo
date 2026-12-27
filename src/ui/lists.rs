@@ -22,6 +22,35 @@ fn service_view_labels(en: bool) -> [&'static str; 2] {
     }
 }
 
+// Version metadata helps identify an auto-start entry. It is not a signature
+// check. Never display the service command line or its arguments here.
+fn startup_context(
+    finding: &Finding,
+    data: &Inventory,
+    directory: &graph::Directory,
+) -> Option<String> {
+    let (Target::Service(name), Issue::ThirdPartyAuto) = (&finding.target, &finding.issue) else {
+        return None;
+    };
+    let service = directory.service(data, name)?;
+    let file = service.file.rsplit(['\\', '/']).next().unwrap_or_default();
+    let fields = [service.display.trim(), service.vendor.trim(), file.trim()];
+    let mut context = String::new();
+    for (i, &field) in fields.iter().enumerate() {
+        if field.is_empty()
+            || field.eq_ignore_ascii_case(name)
+            || fields[..i].iter().any(|s| s.eq_ignore_ascii_case(field))
+        {
+            continue;
+        }
+        if !context.is_empty() {
+            context.push_str(" · ");
+        }
+        context.push_str(field);
+    }
+    (!context.is_empty()).then_some(context)
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Sort {
     #[default]
@@ -261,7 +290,15 @@ impl Shell {
         }
         if self.page == Page::Optimizer {
             for (i, item) in self.index.findings.iter().enumerate() {
-                if !has(&item.target.name().to_lowercase()) {
+                let mut text = String::new();
+                if !q.is_empty() {
+                    text = item.target.name().to_lowercase();
+                    if let Some(context) = startup_context(item, d, &self.index.directory) {
+                        text.push(' ');
+                        text.push_str(&context.to_lowercase());
+                    }
+                }
+                if !has(&text) {
                     continue;
                 }
                 let matched = match f.state {
@@ -1375,9 +1412,24 @@ impl Shell {
             }
             Row::Issue(j) => {
                 let f = &self.index.findings[j];
-                let (label, note, color) = self.issue(&f.issue);
+                let page = match f.target {
+                    Target::Service(_) => Page::Services,
+                    Target::Task(_) => Page::Tasks,
+                };
+                let (label, note, color) = self.issue(f);
                 row = row
-                    .child(icon(I::ScanSearch, 18., color))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!(
+                        "{} · {} · {label}",
+                        page.label(self.en()),
+                        f.target.name()
+                    ))
+                    .aria_description(note.clone())
+                    .child(page.page_icon(
+                        active,
+                        design::NAV_ICON_SIZE,
+                        if active { c.accent } else { c.muted },
+                    ))
                     .child(
                         stack()
                             .flex_1()
@@ -1387,9 +1439,20 @@ impl Shell {
                                 false,
                                 active,
                             )))
-                            .child(self.row_label(note, true, active)),
+                            .child(self.row_label(note, true, active).when(
+                                matches!(f.issue, Issue::MissingFile(_) | Issue::Duplicate(_)),
+                                truncate_identifier,
+                            )),
                     )
-                    .child(pill(label, color))
+                    .child(
+                        text(label, design::CAPTION, color)
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .line_height(px(design::PILL_HEIGHT))
+                            .px(px(design::PILL_PADDING_X))
+                            .rounded(px(design::RADIUS_CONTROL))
+                            .bg(color.alpha(design::BADGE_STRENGTH)),
+                    )
                     .child(icon(I::ChevronRight, 15., c.subtle));
             }
             Row::History(j) => {
@@ -1421,9 +1484,9 @@ impl Shell {
         row
     }
 
-    fn issue(&self, issue: &Issue) -> (&'static str, String, gpui::Hsla) {
+    fn issue(&self, finding: &Finding) -> (&'static str, String, gpui::Hsla) {
         let c = self.c;
-        match issue {
+        match &finding.issue {
             Issue::ServiceFailure {
                 at,
                 event_id,
@@ -1476,11 +1539,13 @@ impl Shell {
             ),
             Issue::ThirdPartyAuto => (
                 self.t("第三方自启", "Auto-start"),
-                self.t(
-                    "核实用途和签名后再调整，可能影响驱动、更新或同步。",
-                    "Check publisher and purpose. Changes can affect drivers or updates.",
-                )
-                .into(),
+                startup_context(finding, &self.data, &self.index.directory).unwrap_or_else(|| {
+                    self.t(
+                        "请核实服务用途和文件签名",
+                        "Check service purpose and file signature.",
+                    )
+                    .into()
+                }),
                 c.accent,
             ),
         }
@@ -1755,8 +1820,8 @@ impl Shell {
         }));
         if self.page == Page::Optimizer {
             let tip = self.t(
-                "建议仅供排查。文件不存在不代表软件已卸载，调整前请核实服务用途与依赖。",
-                "Review only. A missing file does not prove removal. Verify dependencies before making changes.",
+                "建议仅供排查。文件缺失不代表软件已卸载。调整前请核实用途、签名和依赖，避免影响驱动、更新或同步。",
+                "Review only. Missing files don’t prove removal. Check purpose, publisher and dependencies to protect drivers and updates.",
             );
             view = view.child(text(tip, 13., c.muted));
         }
@@ -1936,6 +2001,56 @@ impl Shell {
 mod tests {
     use super::*;
     use winordo::usage::TimeSpan;
+
+    #[test]
+    fn startup_findings_show_distinct_file_metadata_without_commands() {
+        let data = Inventory {
+            services: vec![
+                Service {
+                    name: "SyncSvc".into(),
+                    display: " 同步服务 ".into(),
+                    vendor: "Example Labs".into(),
+                    file: r"C:\Users\private\sync.exe".into(),
+                    command: "sync.exe --token private".into(),
+                    ..Service::default()
+                },
+                Service {
+                    name: "Agent".into(),
+                    display: "agent".into(),
+                    vendor: "Tool".into(),
+                    file: "bin/tool".into(),
+                    ..Service::default()
+                },
+                Service {
+                    name: "Empty".into(),
+                    ..Service::default()
+                },
+            ],
+            ..Inventory::default()
+        };
+        let directory = graph::Directory::build(&data);
+        let context = |name: &str, issue| {
+            let finding = Finding {
+                target: Target::Service(name.into()),
+                issue,
+            };
+            startup_context(&finding, &data, &directory)
+        };
+        assert_eq!(
+            context("SyncSvc", Issue::ThirdPartyAuto).as_deref(),
+            Some("同步服务 · Example Labs · sync.exe")
+        );
+        assert_eq!(
+            context("Agent", Issue::ThirdPartyAuto).as_deref(),
+            Some("Tool")
+        );
+        assert_eq!(context("Empty", Issue::ThirdPartyAuto), None);
+        assert_eq!(context("Gone", Issue::ThirdPartyAuto), None);
+        assert_eq!(
+            context("SyncSvc", Issue::MissingFile("missing.exe".into())),
+            None
+        );
+    }
 
     #[test]
     fn compact_views_keep_filter_menus_below_the_title_and_view_switch() {

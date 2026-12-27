@@ -26,7 +26,7 @@ impl Directory {
         }
     }
 
-    pub(super) fn service<'a>(&self, d: &'a Inventory, name: &str) -> Option<&'a Service> {
+    pub(in crate::ui) fn service<'a>(&self, d: &'a Inventory, name: &str) -> Option<&'a Service> {
         let i = *self.by_name.get(name)?;
         d.services
             .get(i)
