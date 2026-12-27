@@ -64,7 +64,9 @@ You can find a service even if you only know the app icon. Drop a desktop shortc
 
 Linux packages are built on Ubuntu 24.04. The desktop uses X11 or Wayland and Vulkan. Select the system or user manager, filter units, inspect dependencies and timer schedules, then confirm any changes. WinOrdo runs with your existing permissions. Settings are stored under `$XDG_CONFIG_HOME/winordo` or `~/.config/winordo`. The original v0.2.5 tag and GitHub’s automatic source downloads refer to the Windows build.
 
-**Linux test builds from `main`** include controls that are unavailable in the v0.2.5 packages. Press `Ctrl+F` to focus search and select the current query. To copy the full unit name, click the [copy button](../assets/systemd-units.png) or press `Ctrl+C` outside search. In search, `Ctrl+C` copies the selected text. Click the version at the bottom right or press `Ctrl+9` to open the [local About window](../assets/systemd-about.png). It makes no network requests. Press `Esc` to return to the previous control or resume typing at the same position.
+**Linux test builds from `main`** include controls that are unavailable in the v0.2.5 packages. Press `Ctrl+F` to focus search and select the current query. To copy the full unit name, click the [copy button](../assets/systemd-units.png) or press `Ctrl+C` outside search. In search, `Ctrl+C` copies the selected text.
+
+Press `Ctrl+,` to focus the theme button under **Settings** at the top right, then `Tab` to reach the language button. This leaves your preferences, scope and filters unchanged. Click the version at the bottom right or press `Ctrl+9` to open the [local About window](../assets/systemd-about.png). It makes no network requests. Press `Esc` to return to the previous control or resume typing at the same position.
 
 [Windows SHA-256](https://github.com/LingYiCode/WinOrdo/releases/download/v0.2.5/SHA256SUMS.txt) · [Quick start in Chinese and English](quickstart.txt) · [Test results and limitations (Chinese)](verification.md)
 
@@ -85,6 +87,8 @@ Window tracing is opt-in. It keeps short-lived window events in memory without r
 | <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>Alt</kbd> + <kbd>→</kbd> | Go back or forward |
 | <kbd>Ctrl</kbd> + <kbd>N</kbd> | Create a scheduled task |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> / <kbd>F1</kbd> | Open settings or replay the welcome tour |
+
+**On Windows builds from `main`**, press `Ctrl+,` for Settings or `Ctrl+9` for [About](../assets/settings-about.png). Use `PgUp` and `PgDn` to scroll the current pane. Press `Esc` to close **What's new** and return to its button. To find a control, press `Ctrl+K`, type an exact Appearance or About label such as `Compact rows` or `Components`, then select the settings result. This highlights the target without changing a setting or opening a link. [Page motion](../assets/settings-preview.png) lets you preview transitions for mouse clicks. Keyboard navigation switches pages instantly.
 
 ## Build from source
 
