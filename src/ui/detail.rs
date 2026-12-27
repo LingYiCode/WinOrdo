@@ -81,6 +81,24 @@ fn service_commands(items: &[&Service]) -> Vec<Action> {
     .collect()
 }
 
+// Six tracks fit either two or three equal buttons. For a mixed selection
+// with all five commands, keep Start and Restart together on the first row.
+fn service_slot(
+    button: gpui::Stateful<Div>,
+    count: usize,
+    index: usize,
+    stop: bool,
+) -> gpui::Stateful<Div> {
+    if count == 3 || (count == 5 && index >= 2) {
+        // Leave room for “Resume” at the splitter's minimum width.
+        button.col_span(2).gap(px(4.)).px(px(3.))
+    } else {
+        button
+            .col_span(3)
+            .when(count == 1 && stop, |b| b.col_start(4))
+    }
+}
+
 fn task_commands(items: &[&Task]) -> Vec<Action> {
     [
         Action::RunTask,
@@ -206,10 +224,12 @@ impl Shell {
         let mut group = if task {
             stack().flex_1()
         } else {
-            line().flex_wrap().flex_shrink_0()
+            div().grid().grid_cols(6).w_full().flex_shrink_0()
         }
         .gap(px(design::BUTTON_GAP));
-        for op in commands {
+        let count = commands.len();
+        for (index, op) in commands.into_iter().enumerate() {
+            let stop = op == Action::Stop;
             let (label, ico, tone) = match op {
                 Action::Start => (self.t("启动", "Start"), I::Play, Tone::Primary),
                 Action::Restart => (self.t("重启", "Restart"), I::RotateCw, Tone::Neutral),
@@ -230,6 +250,7 @@ impl Shell {
                 .focusable()
                 .tab_stop(true)
                 .px(px(8.))
+                .when(!task, |button| service_slot(button, count, index, stop))
                 .when(task && self.short, |el| el.h(px(28.)))
                 .map(reveal_on_focus),
             );
@@ -833,6 +854,26 @@ mod tests {
             button.write_a11y_info(&mut node);
             assert_eq!(node.toggled(), Some(current.into()));
             assert_eq!(node.supports_action(AccessibleAction::Focus), !current);
+        }
+    }
+
+    #[test]
+    fn service_controls_keep_stop_on_the_right_and_fill_mixed_rows_in_order() {
+        use gpui::GridPlacement::{Line, Span};
+        let columns = |count, index, stop| {
+            let mut button = service_slot(line().id("service"), count, index, stop);
+            button.style().grid_location_mut().column.clone()
+        };
+        assert_eq!(columns(1, 0, false), Span(3)..Span(3));
+        assert_eq!(columns(1, 0, true), Line(4)..Span(3));
+        for widths in [&[3, 3][..], &[2, 2, 2], &[3, 3, 3, 3], &[3, 3, 2, 2, 2]] {
+            let count = widths.len();
+            for (index, &width) in widths.iter().enumerate() {
+                assert_eq!(
+                    columns(count, index, index + 1 == count),
+                    Span(width)..Span(width)
+                );
+            }
         }
     }
 
