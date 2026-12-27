@@ -413,23 +413,24 @@ impl Shell {
             .id(id)
             .role(Role::Button)
             .aria_label(label)
+            .aria_description(self.t("在浏览器中打开", "Opens in a browser"))
             .focusable()
             .tab_stop(true)
-            .focus_visible(move |v| v.border_color(c.accent))
-            .h(px(if self.short { 34. } else { 48. }))
-            .px_3()
+            .h(px(if self.short { 34. } else { 42. }))
+            .px_2()
             .gap_2()
             .flex_1()
-            .rounded(px(10.))
+            .rounded(px(design::RADIUS_CONTROL))
             .border_1()
-            .border_color(c.line)
+            .border_color(c.line.alpha(0.))
             .cursor_pointer()
-            .hover(move |v| v.bg(c.tint).border_color(c.highlight))
-            .active(|v| v.opacity(0.72))
-            .child(icon(glyph, 16., c.accent))
-            .child(text(label, 13., c.text))
+            .hover(move |v| v.bg(c.hover))
+            .focus_visible(move |v| v.bg(c.tint).border_color(c.accent))
+            .active(move |v| v.bg(c.highlight))
+            .child(icon(glyph, 16., c.muted))
+            .child(text(label, 13., c.text).whitespace_nowrap())
             .child(spacer())
-            .child(icon(I::ArrowUpRight, 14., c.muted))
+            .child(icon(I::ArrowUpRight, 14., c.subtle))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
             .map(reveal_on_focus)
     }
@@ -556,14 +557,37 @@ impl Shell {
             "仅向 GitHub 查询正式版号，不上传本机清单，不自动下载或安装。",
             "Only checks the GitHub release tag. No inventory uploads or automatic installs.",
         );
+        let group = |id: &'static str, title: &'static str, row: Div| {
+            stack()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(title)
+                .flex_shrink_0()
+                .gap(px(if self.short { 4. } else { 6. }))
+                .child(
+                    line()
+                        .gap_3()
+                        .child(strong(title, 13., c.muted))
+                        .child(div().flex_1().h(px(1.)).bg(c.line)),
+                )
+                .child(row)
+        };
         stack()
             .gap(px(if self.short { 8. } else { 15. }))
             .flex_shrink_0()
             .child(heading)
             .child(self.update_card(cx))
             .child(self.note(I::ShieldCheck, privacy))
-            .child(links)
-            .child(licensing)
+            .child(group(
+                "about-project",
+                self.t("项目资源", "Project resources"),
+                links,
+            ))
+            .child(group(
+                "about-licensing",
+                self.t("版本与许可", "Releases and licenses"),
+                licensing,
+            ))
             .when(!self.short, |v| {
                 v.child(text("© 2026 WinOrdo contributors", 12., c.subtle))
             })
