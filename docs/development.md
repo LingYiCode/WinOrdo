@@ -62,7 +62,7 @@ cargo build --locked
 npm.cmd --prefix frontend run watch
 ```
 
-[监听脚本](../frontend/watch.js) 启动时生成一次样式，保存 `theme.css`、`design.ts` 或 `build.js` 后自动再次生成。结果相同时保留文件时间戳，出错时保留上次成功的结果，保存修正后自动重试。**生成成功后，需重新编译并启动应用才能看到变化。**
+[监听脚本](../frontend/watch.js) 启动时生成一次样式，保存 `theme.css`、`design.ts`、`build.js` 或 [publish.js](../frontend/publish.js) 后自动重新生成。内容相同时保留文件时间戳。在 Windows 上，若 `generated.rs` 暂时被占用，脚本会对最后的文件替换操作最多重试 5 次。生成失败时保留上次成功的文件，下次保存时再试。**生成成功后，需重新编译并启动应用才能看到变化。**
 
 在 WSL 中把 `npm.cmd` 换成 `npm`。提交前运行前端测试，确认类型、布局、配色、动效、监听和生成文件检查通过，并将变化的 `frontend/generated.rs` 一并提交。程序运行时无需 Node.js 或联网下载字体。界面优先使用 Segoe UI，中文回退到 Microsoft YaHei UI，表格数字使用等宽数字特性。
 

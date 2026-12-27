@@ -55,7 +55,7 @@ gzip -dc "$output/$source_dir.tar.gz" > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 src=$work/$source_dir
 for path in Cargo.toml Cargo.lock build.rs LICENSE \
-            frontend/{build.js,design.ts,theme.css,generated.rs} assets/winordo.png \
+            frontend/{build.js,publish.js,watch.js,design.ts,theme.css,generated.rs} assets/winordo.png \
             docs/linux.md "docs/releases/v$version.md" scripts/package-linux.sh \
             tests/package-linux.sh tests/linux-window.sh tests/fixtures/systemctl; do
     cmp "$path" "$src/$path"
