@@ -14,6 +14,43 @@ fn startup_choice(button: gpui::Stateful<Div>, current: bool) -> impl IntoElemen
         .map(reveal_on_focus)
 }
 
+#[derive(IntoElement)]
+struct DetailLabel {
+    id: &'static str,
+    full: gpui::SharedString,
+    label: Div,
+    service: bool,
+}
+
+impl DetailLabel {
+    fn at_height(self, height: f32) -> gpui::Stateful<Div> {
+        // Services have one command row. Allow their names to wrap sooner
+        // than task paths, which also need room for the XML controls.
+        let wrap_at = if self.service {
+            480.
+        } else {
+            design::SHORT_BELOW
+        };
+        let single_line = height < wrap_at;
+        let full = self.full;
+        self.label
+            .when(single_line, truncate_identifier)
+            .id(self.id)
+            .when(single_line, |label| {
+                label
+                    .role(gpui::Role::Label)
+                    .aria_label(full.clone())
+                    .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
+            })
+    }
+}
+
+impl RenderOnce for DetailLabel {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        self.at_height(w.viewport_size().height.into())
+    }
+}
+
 // A mixed selection offers a command when at least one item can use it.
 // Plan::prepare still checks every target and reports skipped items at review.
 fn service_commands(items: &[&Service]) -> Vec<Action> {
@@ -353,29 +390,25 @@ impl Shell {
             .tooltip(move |w, cx| Tooltip::new(copy).build(w, cx))
             .map(reveal_on_focus),
         );
-        let fit = |id: &'static str, full: &str, label: Div| {
-            if service || !self.short {
-                return label.into_any_element();
-            }
-            let full = full.to_owned();
-            truncate_identifier(label)
-                .id(id)
-                .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
-                .into_any_element()
+        let fit = |id, full: &str, label| DetailLabel {
+            id,
+            full: full.to_owned().into(),
+            label,
+            service,
         };
         stack()
             .flex_shrink_0()
             .gap(px(3.))
             .child(tools)
             .child(fit(
-                "task-detail-name",
+                "detail-title",
                 title,
                 c.matched_text(title.to_owned(), &self.query, 16., c.text)
                     .font_weight(gpui::FontWeight::SEMIBOLD),
             ))
             .when(!subtitle.is_empty() && title != subtitle, |heading| {
                 heading.child(fit(
-                    "task-detail-path",
+                    "detail-identifier",
                     subtitle,
                     c.matched_text(subtitle.to_owned(), &self.query, design::CAPTION, c.muted),
                 ))
@@ -411,6 +444,14 @@ impl Shell {
         );
     }
 
+    fn detail_panel(&self) -> Div {
+        stack()
+            .p(px(14.))
+            .gap(px(10.))
+            .when(self.short, |el| el.pt(px(8.)).gap(px(design::BUTTON_GAP)))
+            .flex_shrink_0()
+    }
+
     fn service_detail(&self, svc: &Service, cx: &Cx) -> Div {
         let c = self.c;
         let title = if svc.display.is_empty() {
@@ -418,10 +459,8 @@ impl Shell {
         } else {
             &svc.display
         };
-        let mut panel = stack()
-            .p(px(14.))
-            .gap(px(10.))
-            .flex_shrink_0()
+        let mut panel = self
+            .detail_panel()
             .child(self.item_heading(svc.state, title, &svc.name, true, cx));
         if let Some(startup) = svc.startup {
             panel = panel
@@ -540,12 +579,9 @@ impl Shell {
     fn task_detail(&self, index: usize, cx: &Cx) -> Div {
         let c = self.c;
         let t = &self.data.tasks[index];
-        let mut panel = stack()
-            .p(px(14.))
-            .gap(px(10.))
-            .when(self.short, |el| el.pt(px(8.)).gap(px(design::BUTTON_GAP)))
-            .flex_shrink_0()
-            .child(self.item_heading(t.state, t.name(), &t.path, false, cx));
+        let mut panel =
+            self.detail_panel()
+                .child(self.item_heading(t.state, t.name(), &t.path, false, cx));
         let can_delete = if let Some(e) = &t.config_error {
             panel = panel.child(text(e.clone(), 12., c.warn));
             false
@@ -762,6 +798,33 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_service_headings_keep_both_ends_and_expose_the_full_name() {
+        use gpui::{Element, TextOverflow, accesskit::Node};
+        let full = "Background Intelligent Transfer Service";
+        let label = |height, service| {
+            DetailLabel {
+                id: "detail-title",
+                full: full.into(),
+                label: div().child(full),
+                service,
+            }
+            .at_height(height)
+        };
+        for height in [370., 396., 428.] {
+            let mut title = label(height, true);
+            assert!(matches!(
+                title.text_style().text_overflow,
+                Some(TextOverflow::TruncateMiddle(_))
+            ));
+            let mut node = Node::new(title.a11y_role().unwrap());
+            title.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(full));
+        }
+        assert!(label(590., true).text_style().text_overflow.is_none());
+        assert!(label(590., false).text_style().text_overflow.is_some());
+    }
 
     #[test]
     fn startup_choices_keep_the_current_mode_out_of_keyboard_navigation() {
