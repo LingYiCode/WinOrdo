@@ -335,6 +335,12 @@ struct Shell {
     signature: HashMap<String, String>,
 }
 
+// Both search views trim for matching. Keep the typed spaces for the next
+// word without resetting the keyboard choice that Enter will open.
+fn same_search(previous: &str, next: &str) -> bool {
+    previous.trim() == next.trim()
+}
+
 fn settings_load_notice(file: &str, error: &anyhow::Error, language: Language) -> String {
     let invalid_interval = error.is::<settings::InvalidRefreshInterval>();
     let summary = match (language, invalid_interval) {
@@ -705,7 +711,8 @@ impl Shell {
     }
 
     fn update_query(&mut self, query: String, cx: &mut Cx) {
-        if self.query == query {
+        if self.query == query || (self.page == Page::Search && same_search(&self.query, &query)) {
+            self.query = query;
             return;
         }
         self.lookup.leave_app(&query, cx);
@@ -1072,6 +1079,15 @@ impl Render for Shell {
 #[cfg(test)]
 mod header_tests {
     use super::*;
+
+    #[test]
+    fn padding_keeps_the_search_choice_until_the_next_word() {
+        assert!(same_search("", " "));
+        assert!(same_search("svchost.exe", "svchost.exe "));
+        assert!(same_search(" 计划任务　", "计划任务"));
+        assert!(!same_search("Windows ", "Windows Audio"));
+        assert!(!same_search("Windows Audio", "WindowsAudio"));
+    }
 
     #[test]
     fn startup_notices_name_the_settings_file_and_preserve_read_errors() {

@@ -183,6 +183,7 @@ pub(super) struct Palette {
     parent: WeakEntity<Shell>,
     return_focus: Option<WeakFocusHandle>,
     input: Entity<InputState>,
+    query: gpui::SharedString,
     search: QuickSearch,
     catalog: Catalog,
     loading: bool,
@@ -304,9 +305,13 @@ impl Shell {
                 );
                 input.focus(w, cx);
             });
-            cx.subscribe(&input, |view, _, event: &InputEvent, cx| {
+            cx.subscribe(&input, |view, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    view.filter(cx);
+                    let query = input.read(cx).value();
+                    if !same_search(&view.query, &query) {
+                        view.query = query;
+                        view.filter(cx);
+                    }
                 }
             })
             .detach();
@@ -314,6 +319,7 @@ impl Shell {
                 parent,
                 return_focus,
                 input,
+                query: Default::default(),
                 search: QuickSearch::default(),
                 catalog,
                 loading,
@@ -359,22 +365,18 @@ impl Palette {
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).value();
-        let limit = if query.trim().is_empty() {
-            PAGE_COUNT
-        } else {
-            48
-        };
+        let query = self.query.trim();
+        let limit = if query.is_empty() { PAGE_COUNT } else { 48 };
         let ranked = self.search.rank(
             self.catalog.0.iter().map(|e| e.labels(self.en)),
-            &query,
+            query,
             limit,
         );
         self.hits = ranked
             .into_iter()
             .map(|index| Hit::matched(index, &self.catalog.0[index], self.en, &mut self.search))
             .collect();
-        if winordo::launch::lookup_input(&query).is_some() {
+        if winordo::launch::lookup_input(query).is_some() {
             if let Some(index) = self
                 .catalog
                 .0
@@ -391,7 +393,7 @@ impl Palette {
                 );
                 self.hits.truncate(limit);
             }
-        } else if let Some(problem) = Symptom::recognize(&query) {
+        } else if let Some(problem) = Symptom::recognize(query) {
             let (page, _) = suggestion(problem, self.en);
             let index = self
                 .catalog
@@ -407,8 +409,7 @@ impl Palette {
                     .iter()
                     .take_while(|h| {
                         let (title, alias) = self.catalog.0[h.index].labels(self.en);
-                        title.eq_ignore_ascii_case(query.trim())
-                            || alias.eq_ignore_ascii_case(query.trim())
+                        title.eq_ignore_ascii_case(query) || alias.eq_ignore_ascii_case(query)
                     })
                     .count();
                 self.hits.insert(
