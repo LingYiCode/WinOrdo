@@ -233,6 +233,7 @@ struct Desktop {
     loading: bool,
     busy: bool,
     confirmation: Option<Change>,
+    about_return: Option<FocusHandle>,
     confirmation_scroll: gpui::ScrollHandle,
     dialog_focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -291,6 +292,7 @@ impl Desktop {
             loading: false,
             busy: false,
             confirmation: None,
+            about_return: None,
             confirmation_scroll: gpui::ScrollHandle::new(),
             dialog_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle().tab_stop(true),
@@ -485,6 +487,28 @@ impl Desktop {
         cx.notify();
     }
 
+    fn open_about(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.confirmation.is_some() || self.about_return.is_some() {
+            return;
+        }
+        self.about_return = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+        self.cancel_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_about(&mut self, window: &mut Window, cx: &mut Cx) {
+        let Some(previous) = self.about_return.take() else {
+            return;
+        };
+        // An in-flight refresh can remove the original selection or action.
+        if previous.is_rendered(window) && self.focus.contains(&previous, window) {
+            previous.focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     fn cancel(&mut self, window: &mut Window, cx: &mut Cx) {
         self.confirmation = None;
         self.focus.focus(window, cx);
@@ -542,7 +566,18 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if self.about_return.is_some() {
+            if !e.is_held && matches!(key.key.as_str(), "escape" | "enter" | "space") {
+                self.close_about(window, cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         match key.key.as_str() {
+            "9" if key.modifiers == gpui::Modifiers::control() && !e.is_held => {
+                self.open_about(window, cx);
+            }
             "c" if key.modifiers == gpui::Modifiers::control()
                 && !e.is_held
                 && !self.search.focus_handle(cx).is_focused(window) =>

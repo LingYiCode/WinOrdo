@@ -2,8 +2,10 @@ use super::*;
 use gpui::{Hsla, SharedString, Stateful, rgb, uniform_list};
 use gpui_kit::{
     assets::IconName as I,
+    base::FocusTrapElement,
     component::{
         input::Input,
+        kbd::Kbd,
         scroll::{ScrollableElement, Scrollbar},
         tooltip::Tooltip,
     },
@@ -25,6 +27,7 @@ gpui_kit::assets::icon_assets!(
         CirclePlay,
         CircleStop,
         CircleCheck,
+        Info,
     ]
 );
 
@@ -62,6 +65,14 @@ enum Tone {
 fn accessible_button(button: Stateful<Div>, tone: Tone) -> impl IntoElement {
     use gpui_kit::base::A11yDisabledExt;
     button.a11y_disabled(tone == Tone::Disabled)
+}
+
+fn backdrop() -> Div {
+    stack()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(gpui::rgba(0x0e15256b))
 }
 
 fn kind_icon(kind: Kind) -> I {
@@ -708,6 +719,9 @@ impl Desktop {
                 tone,
                 cx,
                 move |s, w, cx| {
+                    if s.about_return.is_some() {
+                        return;
+                    }
                     s.cancel_focus.focus(w, cx);
                     s.confirmation_scroll = gpui::ScrollHandle::new();
                     s.confirmation = Some(Change {
@@ -1036,6 +1050,128 @@ impl Desktop {
         }
     }
 
+    fn version_button(&self, cx: &Cx) -> impl IntoElement {
+        let title = self.t("关于 WinOrdo", "About WinOrdo");
+        self.button(
+            "footer-version",
+            format!("{title}  {}", env!("CARGO_PKG_VERSION")),
+            Some(I::Info),
+            Tone::Quiet,
+            cx,
+            Self::open_about,
+        )
+        .h(px(26.))
+        .px_2()
+        .aria_keyshortcuts("Ctrl+9")
+        // Follow the inspector's copy button without changing the search-to-action path.
+        .when(self.confirmation.is_none(), |s| s.tab_index(2))
+        .tooltip(move |w, cx| {
+            Tooltip::new(title)
+                .key_binding(Some(Kbd::label("Ctrl+9")))
+                .build(w, cx)
+        })
+    }
+
+    fn about(&self, cx: &Cx) -> Div {
+        let c = self.colors;
+        let title = self.t("关于 WinOrdo", "About WinOrdo");
+        let mut keys = stack()
+            .border_t_1()
+            .border_color(c.line)
+            .pt(px(10.))
+            .gap(px(5.))
+            .child(strong(
+                self.t("常用快捷键", "Keyboard shortcuts"),
+                14.,
+                c.text,
+            ));
+        for (label, key) in [
+            (self.t("搜索单元", "Search units"), "Ctrl+F"),
+            (
+                self.t("选择上一项或下一项", "Select previous or next unit"),
+                "↑ ↓",
+            ),
+            (
+                self.t(
+                    "复制单元名或选中的搜索文字",
+                    "Copy unit name or selected search text",
+                ),
+                "Ctrl+C",
+            ),
+            (self.t("刷新列表", "Refresh list"), "F5"),
+            (title, "Ctrl+9"),
+        ] {
+            keys = keys.child(
+                line()
+                    .child(text(label, design::CONTROL_FONT_SIZE, c.text))
+                    .child(spacer())
+                    .child(Kbd::label(key)),
+            );
+        }
+        let panel = self
+            .frame()
+            .id("about-panel")
+            .role(gpui::Role::Dialog)
+            .aria_label(title)
+            .w(px(464.))
+            .max_w(gpui::relative(0.94))
+            .p(px(18.))
+            .gap(px(10.))
+            .child(
+                line()
+                    .gap_3()
+                    .child(gpui::img("winordo.png").size(px(46.)).rounded(px(11.)))
+                    .child(stack().child(strong(title, 19., c.text)).child(text(
+                        "Linux · systemd",
+                        design::CONTROL_FONT_SIZE,
+                        c.muted,
+                    )))
+                    .child(spacer())
+                    .child(strong(
+                        concat!("v", env!("CARGO_PKG_VERSION")),
+                        design::BODY,
+                        c.accent,
+                    )),
+            )
+            .child(text(
+                self.t(
+                    "在主窗口右上角切换主题和语言。",
+                    "Change theme and language in the top right.",
+                ),
+                design::CONTROL_FONT_SIZE,
+                c.muted,
+            ))
+            .child(keys)
+            .child(
+                line()
+                    .border_t_1()
+                    .border_color(c.line)
+                    .pt(px(12.))
+                    .gap_2()
+                    .child(text(self.t("许可证", "License"), design::CAPTION, c.muted))
+                    .child(text(env!("CARGO_PKG_LICENSE"), design::CAPTION, c.text))
+                    .child(spacer())
+                    .child(
+                        self.button(
+                            "close-about",
+                            self.t("关闭", "Close"),
+                            None,
+                            Tone::Normal,
+                            cx,
+                            Self::close_about,
+                        )
+                        .child(Kbd::label("Esc"))
+                        .track_focus(&self.cancel_focus)
+                        .tab_stop(true)
+                        .focus(move |el| el.border_color(c.accent)),
+                    ),
+            );
+        backdrop()
+            .items_center()
+            .justify_center()
+            .child(feedback::reveal("about-entry", panel, 5.))
+    }
+
     fn confirmation(&self, change: &Change, cx: &Cx) -> Div {
         let c = self.colors;
         let action = self.action_label(change.action);
@@ -1085,11 +1221,7 @@ impl Desktop {
                 design::CAPTION,
                 c.subtle,
             ));
-        stack()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::rgba(0x0e15256b))
+        backdrop()
             .items_center()
             .justify_center()
             .child(feedback::reveal(
@@ -1244,18 +1376,16 @@ impl Render for Desktop {
                     }))
                     .child(text(status, design::CAPTION, c.muted).font_features(design::tabular()))
                     .child(spacer())
-                    .child(text(
-                        concat!("WinOrdo  ", env!("CARGO_PKG_VERSION"), "  ·  Linux"),
-                        design::CAPTION,
-                        c.muted,
-                    )),
+                    .child(self.version_button(cx)),
             )
             .when_some(self.confirmation.as_ref(), |s, change| {
-                use gpui_kit::base::FocusTrapElement;
                 s.child(
                     self.confirmation(change, cx)
                         .focus_trap("confirmation", &self.dialog_focus),
                 )
+            })
+            .when(self.about_return.is_some(), |s| {
+                s.child(self.about(cx).focus_trap("about", &self.dialog_focus))
             })
     }
 }

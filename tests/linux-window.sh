@@ -189,7 +189,8 @@ xdotool windowsize "$wid" 752 380 mousemove --window "$wid" 5 5
 wait_for_call "--user show $long_unit" 1
 python3 - "$wid" "$long_unit" <<'PY'
 import ctypes as c
-import subprocess, sys, time
+import os, subprocess, sys, time
+from pathlib import Path
 
 wid = int(sys.argv[1])
 x11 = c.CDLL("libX11.so.6")
@@ -213,6 +214,11 @@ def body(*keys, region=(156, 80, 440, 220)):
 
 def changed(a, b):
     return sum(x != y for x, y in zip(a, b)) > len(a) // 20
+
+def click(x, y):
+    assert int(subprocess.check_output(["xdotool", "getwindowfocus"])) == wid
+    subprocess.run(["xdotool", "mousemove", "--window", str(wid), str(x), str(y), "click", "1",
+                    "mousemove", "--window", str(wid), "5", "5"], check=True)
 
 # Request the clipboard on an unmapped child of the fixture window, without xclip.
 receiver = c.c_ulong(x11.XCreateSimpleWindow(display, c.c_ulong(wid), 0, 0, 1, 1, 0, 0, 0))
@@ -258,6 +264,7 @@ preview = ("ctrl+f", "Tab", "Tab", "Return")  # Enable
 initial = body()
 top = body(*preview)
 assert changed(initial, top), "Confirmation did not open"
+assert not changed(top, body("ctrl+9")), "About replaced the confirmation"
 body("ctrl+c")
 assert copied_text() == "24", "Confirmation captured the copy shortcut"
 bottom = body("Page_Down")
@@ -267,8 +274,28 @@ assert not changed(bottom, body("End")), "End did not reveal the permissions"
 assert not changed(initial, body("Return")), "Enter did not cancel after scrolling"
 assert not changed(top, body(*preview)), "Reopened confirmation kept a stale offset"
 assert not changed(initial, body("Escape")), "Escape did not close the confirmation"
-subprocess.run(["xdotool", "mousemove", "--window", str(wid), "705", "182", "click", "1",
-                "mousemove", "--window", str(wid), "5", "5"], check=True)
+
+# About is local. It must trap keyboard input, then restore the editing position.
+calls = Path(os.environ["WINORDO_TEST_LOG"])
+before = calls.read_bytes()
+editing = body("ctrl+f", "w")
+about = body("ctrl+9")
+assert changed(editing, about), "Ctrl+9 did not open About from search"
+assert not changed(about, body("Tab", "shift+Tab", "F5", "ctrl+f", "b")), "About leaked input"
+assert not changed(editing, body("Escape")), "Escape did not return to search"
+body("w", "ctrl+f", "ctrl+c", "Escape")
+assert copied_text() == "ww", "About lost search focus or the insertion point"
+
+# The footer follows Start, Enable and Copy in the keyboard order.
+about = body("ctrl+f", "Tab", "Tab", "Tab", "Tab", "Return")
+assert changed(initial, about), "The About button was not keyboard accessible"
+assert not changed(initial, body("Return")), "Enter did not close About"
+click(660, 363)
+assert not changed(about, body()), "The footer version did not open About"
+click(545, 327)
+assert not changed(initial, body()), "About Close did not restore the list"
+assert calls.read_bytes() == before, "About ran a systemctl command"
+click(705, 182)
 assert changed(idle, body(region=copy_icon)), "Copy button did not show feedback"
 assert copied_text() == name, "Copy button did not use the full unit name"
 x11.XCloseDisplay(display)
@@ -279,4 +306,4 @@ if grep -Ev '^--user (list-|show )' "$WINORDO_TEST_LOG"; then
     echo 'Unexpected operation in the short window.' >&2
     exit 1
 fi
-echo 'Verified CLI, both languages, scope, filters, search, pinned actions, keyboard access and safe scrollable confirmation.'
+echo 'Verified CLI, both languages, scope, filters, search, About, pinned actions, keyboard access and safe scrollable confirmation.'
