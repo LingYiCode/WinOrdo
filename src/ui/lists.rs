@@ -36,6 +36,10 @@ fn event_identity<'a>(event: &'a Event, query: &str, en: bool) -> (Page, &'a str
         };
         return (Page::Services, label, name);
     }
+    task_identity(label, query, en)
+}
+
+fn task_identity<'a>(label: &'a str, query: &str, en: bool) -> (Page, &'a str, &'a str) {
     let Some((_, name)) = label.rsplit_once('\\').filter(|(_, name)| !name.is_empty()) else {
         return (Page::Tasks, label, "");
     };
@@ -170,13 +174,36 @@ impl EventDetails {
     }
 }
 
-fn event_path_tooltip(path: gpui::SharedString) -> Tooltip {
+fn row_tooltip(content: SharedString) -> Tooltip {
     Tooltip::element(move |w, _| {
         div()
             .max_w((w.viewport_size().width - px(48.)).min(px(440.)))
             .whitespace_normal()
-            .child(path.clone())
+            .child(content.clone())
     })
+}
+
+fn finding_identity<'a>(
+    target: &'a Target,
+    data: &'a Inventory,
+    directory: &graph::Directory,
+    query: &str,
+    en: bool,
+) -> (Page, &'a str, &'a str) {
+    match target {
+        Target::Task(path) => task_identity(path, query, en),
+        Target::Service(name) => {
+            let display = directory
+                .service(data, name)
+                .map(|s| s.display.trim())
+                .unwrap_or_default();
+            if display.is_empty() || display.eq_ignore_ascii_case(name) {
+                (Page::Services, name, "")
+            } else {
+                (Page::Services, display, name)
+            }
+        }
+    }
 }
 
 // Version metadata helps identify an auto-start entry. It is not a signature
@@ -193,7 +220,8 @@ fn startup_context(
     let file = service.file.rsplit(['\\', '/']).next().unwrap_or_default();
     let fields = [service.display.trim(), service.vendor.trim(), file.trim()];
     let mut context = String::new();
-    for (i, &field) in fields.iter().enumerate() {
+    // The display name is already in the heading. Still use it to deduplicate metadata.
+    for (i, &field) in fields.iter().enumerate().skip(1) {
         if field.is_empty()
             || field.eq_ignore_ascii_case(name)
             || fields[..i].iter().any(|s| s.eq_ignore_ascii_case(field))
@@ -252,8 +280,16 @@ fn finding_search_text(
     directory: &graph::Directory,
     en: bool,
 ) -> String {
+    let (page, title, alias) = finding_identity(&finding.target, data, directory, "", en);
+    let id = finding.target.name();
+    // Full task paths already include both parts, except the localized root label.
+    let extra = match page {
+        Page::Services if !alias.is_empty() => title,
+        Page::Tasks if !id.starts_with(alias) => alias,
+        _ => "",
+    };
     let (label, evidence) = finding_fields(finding, data, directory, en);
-    format!("{} {label} {evidence}", finding.target.name()).to_lowercase()
+    format!("{id} {extra} {label} {evidence}").to_lowercase()
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -1523,7 +1559,7 @@ impl Shell {
                     .id("event-title")
                     .when(e.task_log && full.contains('\\'), |v| {
                         let path = gpui::SharedString::from(full.to_owned());
-                        v.tooltip(move |w, cx| event_path_tooltip(path.clone()).build(w, cx))
+                        v.tooltip(move |w, cx| row_tooltip(path.clone()).build(w, cx))
                     });
                 // The accessible task name already contains the parent folder.
                 let detail = if e.task_log {
@@ -1559,19 +1595,29 @@ impl Shell {
             }
             Row::Issue(j) => {
                 let f = &self.index.findings[j];
-                let page = match f.target {
-                    Target::Service(_) => Page::Services,
-                    Target::Task(_) => Page::Tasks,
-                };
+                let (page, title, alias) = finding_identity(
+                    &f.target,
+                    &self.data,
+                    &self.index.directory,
+                    &self.query,
+                    self.en(),
+                );
                 let (label, note, color) = self.issue(f);
+                let kind = page.label(self.en());
+                let name = if page == Page::Services && !alias.is_empty() {
+                    format!("{kind} · {title} · {alias} · {label}")
+                } else {
+                    format!("{kind} · {} · {label}", f.target.name())
+                };
+                let tip = SharedString::from(format!("{name}\n{note}"));
+                let heading = |part: &str, secondary| {
+                    truncate_identifier(self.row_label(part.to_owned(), secondary, active))
+                };
                 row = row
                     .role(gpui::Role::Button)
-                    .aria_label(format!(
-                        "{} · {} · {label}",
-                        page.label(self.en()),
-                        f.target.name()
-                    ))
+                    .aria_label(name)
                     .aria_description(note.clone())
+                    .tooltip(move |w, cx| row_tooltip(tip.clone()).build(w, cx))
                     .child(page.page_icon(
                         active,
                         design::NAV_ICON_SIZE,
@@ -1581,11 +1627,12 @@ impl Shell {
                         stack()
                             .flex_1()
                             .overflow_hidden()
-                            .child(truncate_identifier(self.row_label(
-                                f.target.name().to_owned(),
-                                false,
-                                active,
-                            )))
+                            .child(
+                                line()
+                                    .gap_2()
+                                    .child(heading(title, false))
+                                    .when(!alias.is_empty(), |l| l.child(heading(alias, true))),
+                            )
                             .child(self.row_label(note, true, active).when(
                                 matches!(f.issue, Issue::MissingFile(_) | Issue::Duplicate(_)),
                                 truncate_identifier,
@@ -2303,7 +2350,7 @@ mod tests {
         };
         assert_eq!(
             context("SyncSvc", Issue::ThirdPartyAuto).as_deref(),
-            Some("同步服务 · Example Labs · sync.exe")
+            Some("Example Labs · sync.exe")
         );
         assert_eq!(
             context("Agent", Issue::ThirdPartyAuto).as_deref(),
@@ -2322,15 +2369,56 @@ mod tests {
         let text = finding_search_text(&startup, &data, &directory, true);
         assert!(analysis::matches_query(
             &text,
-            "auto-start syncsvc labs .exe"
+            "auto-start 同步服务 syncsvc labs .exe"
         ));
         assert!(!analysis::matches_query(&text, "private"));
     }
 
     #[test]
+    fn optimizer_headings_distinguish_equal_titles_and_keep_full_path_matches() {
+        let data = Inventory {
+            services: ["SyncA", "SyncB"]
+                .map(|name| Service {
+                    name: name.into(),
+                    display: " 同步服务 ".into(),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let directory = graph::Directory::build(&data);
+        for name in ["SyncA", "SyncB"] {
+            let target = Target::Service(name.into());
+            assert_eq!(
+                finding_identity(&target, &data, &directory, "", false),
+                (Page::Services, "同步服务", name)
+            );
+        }
+        for folder in [r"\个人\", r"\项目\共享\"] {
+            let target = Target::Task(format!("{folder}同步"));
+            assert_eq!(
+                finding_identity(&target, &data, &directory, "", false),
+                (Page::Tasks, "同步", folder)
+            );
+            assert_eq!(
+                finding_identity(&target, &data, &directory, r"\同步", false),
+                (Page::Tasks, target.name(), "")
+            );
+        }
+    }
+
+    #[test]
     fn optimizer_search_combines_names_badges_and_evidence_but_excludes_advice() {
-        let data = Inventory::default();
-        let directory = graph::Directory::default();
+        let data = Inventory {
+            services: vec![Service {
+                name: "PrintSvc".into(),
+                display: "文档打印".into(),
+                command: "worker.exe --token private".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let directory = graph::Directory::build(&data);
         let text = |target, issue, en| {
             finding_search_text(&Finding { target, issue }, &data, &directory, en)
         };
@@ -2343,9 +2431,10 @@ mod tests {
         );
         assert!(analysis::matches_query(
             &missing,
-            "printsvc missing file 旧版 .exe"
+            "文档打印 printsvc missing file 旧版 .exe"
         ));
         assert!(!analysis::matches_query(&missing, "installation"));
+        assert!(!analysis::matches_query(&missing, "private"));
         let duplicate = text(task.clone(), Issue::Duplicate(r"\备份\Sync".into()), false);
         assert!(analysis::matches_query(
             &duplicate,
@@ -2354,7 +2443,13 @@ mod tests {
         assert!(!analysis::matches_query(&duplicate, "停用"));
         let frequent = text(task, Issue::Frequent(17), false);
         assert!(analysis::matches_query(&frequent, "同步 频繁运行 17"));
+        assert!(analysis::matches_query(&frequent, r"daily\同步"));
+        assert!(!analysis::matches_query(&frequent, "根目录"));
         assert!(!analysis::matches_query(&frequent, "延误"));
+        for (en, query) in [(false, r"根目录 \同步"), (true, r"root folder \同步")] {
+            let root = text(Target::Task(r"\同步".into()), Issue::Frequent(17), en);
+            assert!(analysis::matches_query(&root, query));
+        }
         let at = 1_700_000_000;
         let failure = text(
             service,
@@ -2368,9 +2463,10 @@ mod tests {
         let time = timestamp(Some(at), "%H:%M:%S");
         assert!(analysis::matches_query(
             &failure,
-            &format!("failure 8 scm 7031 {time}")
+            &format!("文档打印 failure 8 scm 7031 {time}")
         ));
         assert!(!analysis::matches_query(&failure, "recovered"));
+        assert!(!analysis::matches_query(&failure, "private"));
     }
 
     #[test]
