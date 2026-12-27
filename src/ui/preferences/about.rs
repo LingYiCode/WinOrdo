@@ -435,7 +435,6 @@ impl Shell {
                     )
                     .role(Role::Button)
                     .aria_label(label)
-                    .focus_visible(move |v| v.border_color(c.text))
                     .focusable()
                     .tab_stop(true)
                     .map(reveal_on_focus),

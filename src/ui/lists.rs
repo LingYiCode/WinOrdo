@@ -611,9 +611,6 @@ impl Shell {
     ) -> Stateful<Div> {
         self.button(id, label, icon, tone, cx, click)
             .when(!self.busy, |button| button.focusable().tab_stop(true))
-            .when(tone == Tone::Primary, |button| {
-                button.focus_visible(|style| style.border_color(self.c.text))
-            })
     }
 
     fn filters(&self, cx: &Cx) -> Div {

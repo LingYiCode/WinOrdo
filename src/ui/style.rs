@@ -111,6 +111,17 @@ pub enum Tone {
     Danger,
 }
 
+impl Tone {
+    fn focus_border(self, colors: &Colors) -> Hsla {
+        // In light themes the accent is also the primary button's fill.
+        if self == Self::Primary {
+            colors.text
+        } else {
+            colors.accent
+        }
+    }
+}
+
 #[derive(IntoElement)]
 struct SegmentMarker {
     selected: usize,
@@ -215,7 +226,7 @@ impl Shell {
             .bg(bg)
             .flex_shrink_0()
             .cursor_pointer()
-            .focus_visible(move |s| s.border_color(c.accent))
+            .focus_visible(|s| s.border_color(tone.focus_border(&c)))
             .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
                 if *inside {
                     s.motion.hot_button = Some(id.clone());
@@ -557,6 +568,23 @@ pub(super) fn notice_summary(message: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_button_focus_stands_out_from_its_fill_in_both_themes() {
+        use winordo::settings::Accent;
+        for dark in [false, true] {
+            for accent in [Accent::Azure, Accent::Iris, Accent::Lagoon, Accent::Berry] {
+                let c = design::palette(dark, accent);
+                let border = Tone::Primary.focus_border(&c);
+                assert_ne!(border, c.primary);
+                assert_ne!(border, c.primary_hover);
+                assert_ne!(border, c.surface);
+                for tone in [Tone::Neutral, Tone::Quiet, Tone::Selected, Tone::Danger] {
+                    assert_eq!(tone.focus_border(&c), c.accent);
+                }
+            }
+        }
+    }
 
     #[test]
     fn focus_reveal_keeps_buttons_enabled_without_making_the_group_a_focus_target() {

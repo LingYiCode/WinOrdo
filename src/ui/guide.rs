@@ -638,7 +638,6 @@ impl Shell {
             )
             .focusable()
             .tab_stop(visible)
-            .focus_visible(|v| v.border_color(c.text))
             .h(px(37.))
             .px(px(20.)),
         );

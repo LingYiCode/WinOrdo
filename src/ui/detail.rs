@@ -229,9 +229,6 @@ impl Shell {
                 })
                 .focusable()
                 .tab_stop(true)
-                .when(tone == Tone::Primary, |button| {
-                    button.focus_visible(|style| style.border_color(self.c.text))
-                })
                 .px(px(8.))
                 .when(task && self.short, |el| el.h(px(28.)))
                 .map(reveal_on_focus),

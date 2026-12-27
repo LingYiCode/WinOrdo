@@ -482,7 +482,6 @@ impl Shell {
             )
             .aria_label(action)
             .aria_keyshortcuts("F5 Enter")
-            .focus_visible(move |v| v.border_color(c.text))
             .w(px(if self.en() { 156. } else { 128. }))
             .child(Kbd::label("F5"))
             .when(disabled, |v| v.opacity(0.62).cursor_default())

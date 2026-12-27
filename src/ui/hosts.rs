@@ -926,9 +926,6 @@ impl Shell {
                 )
                 .focusable()
                 .tab_stop(true)
-                .when(paused, |button| {
-                    button.focus_visible(move |style| style.border_color(c.text))
-                })
                 .w(px(if self.en() { 136. } else { 104. })),
             );
         let control = DataTable::new(&self.hosts.table)

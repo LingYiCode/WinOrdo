@@ -445,7 +445,6 @@ impl Shell {
                 )
                 .focusable()
                 .tab_stop(true)
-                .focus_visible(|style| style.border_color(c.text))
             }
             .w(px(if self.en() { 136. } else { 126. }))
             .font_features(design::tabular()),

@@ -469,9 +469,6 @@ impl Shell {
         })
         .when(ready, |button| button.focusable().tab_stop(true))
         .when(!ready, |button| button.opacity(0.4).cursor_default())
-        .when(tone == Tone::Primary, |button| {
-            button.focus_visible(|style| style.border_color(self.c.text))
-        })
     }
 
     pub(super) fn history_tools(&self, cx: &Cx) -> Vec<AnyElement> {
