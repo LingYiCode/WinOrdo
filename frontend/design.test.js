@@ -87,7 +87,7 @@ test("fractional text fits the exact available height including borders", () => 
   const fractional = {
     ...textMetrics, leading: "6.4px", "row-dense": "46.5px", stat: "31.5px",
     "button-icon-size": "15px", "control-font-size": "12.3px", "control-height": "20.7px",
-    "nav-icon-size": "18px", "nav-icon-padding-x": "8px", "nav-indicator-width": "26px",
+    "nav-icon-size": "18px", "nav-stacked-padding-x": "8px", "nav-indicator-width": "26px",
   };
   const { sizes } = compile(withValues(fractional));
   assert.equal(sizes["control-min-height"], 20.7);
@@ -104,23 +104,23 @@ test("compact lists and quick jump have room for labels and status pills", () =>
   assert.throws(() => compile(withValues({ "quick-row-height": "32px", "quick-leading": "12px" })), /quick-row-height/);
 });
 
-test("compact spacing and navigation thresholds are validated per language", () => {
+test("compact spacing and stacked navigation thresholds are validated per language", () => {
   const layout = {
-    "nav-icons-below": "760px", "nav-icons-below-en": "875px",
+    "nav-stacked-below": "760px", "nav-stacked-below-en": "875px",
     "compact-below": "970px", "compact-below-en": "1100px", "wide-from": "1150px",
     "page-gap": "20px", "page-short-gap": "12px", "page-padding-x": "24px",
     "page-compact-padding-x": "13.5px", "nav-travel-min-time": "120ms", "nav-travel-max-time": "120ms",
   };
   const { sizes, times } = compile(withValues(layout));
-  assert.equal(sizes["nav-icons-below"], 760);
-  assert.equal(sizes["nav-icons-below-en"], 875);
+  assert.equal(sizes["nav-stacked-below"], 760);
+  assert.equal(sizes["nav-stacked-below-en"], 875);
   assert.equal(sizes["compact-below-en"], 1100);
   assert.equal(sizes["page-compact-padding-x"], 13.5);
   assert.equal(times["nav-travel-min-time"], 120);
   for (const [name, value, error] of [
     ["nav-height", "1px", /nav-height/],
     ["nav-indicator-width", "99px", /nav-indicator-width/],
-    ["nav-icons-below", "1200px", /nav-icons-below/],
+    ["nav-stacked-below", "1200px", /nav-stacked-below/],
     ["compact-below-en", "800px", /compact-below-en/],
     ["wide-from", "950px", /wide-from/],
     ["short-below", "700em", /short-below/],

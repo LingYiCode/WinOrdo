@@ -9,20 +9,20 @@ pub(super) struct Layout {
     pub compact: bool,
     pub short: bool,
     pub wide: bool,
-    pub collapse_labels: bool,
+    pub stacked_navigation: bool,
 }
 
 pub(super) fn layout(width: f32, height: f32, english: bool) -> Layout {
-    let (icons, compact) = if english {
-        (NAV_ICONS_BELOW_EN, COMPACT_BELOW_EN)
+    let (stacked_below, compact) = if english {
+        (NAV_STACKED_BELOW_EN, COMPACT_BELOW_EN)
     } else {
-        (NAV_ICONS_BELOW, COMPACT_BELOW)
+        (NAV_STACKED_BELOW, COMPACT_BELOW)
     };
     Layout {
         compact: width < compact,
         short: height < SHORT_BELOW,
         wide: width >= WIDE_FROM,
-        collapse_labels: width < icons,
+        stacked_navigation: width < stacked_below,
     }
 }
 
@@ -78,14 +78,14 @@ mod tests {
 
     #[test]
     fn page_and_navigation_switch_at_the_localized_width_boundaries() {
-        for (english, icons, compact) in [
-            (true, NAV_ICONS_BELOW_EN, COMPACT_BELOW_EN),
-            (false, NAV_ICONS_BELOW, COMPACT_BELOW),
+        for (english, stacked_below, compact) in [
+            (true, NAV_STACKED_BELOW_EN, COMPACT_BELOW_EN),
+            (false, NAV_STACKED_BELOW, COMPACT_BELOW),
         ] {
-            let narrow = layout(icons - 0.5, SHORT_BELOW - 0.5, english);
-            assert!(narrow.collapse_labels && narrow.compact && narrow.short);
-            let labeled = layout(icons, SHORT_BELOW, english);
-            assert!(!labeled.collapse_labels && labeled.compact && !labeled.short);
+            let narrow = layout(stacked_below - 0.5, SHORT_BELOW - 0.5, english);
+            assert!(narrow.stacked_navigation && narrow.compact && narrow.short);
+            let inline = layout(stacked_below, SHORT_BELOW, english);
+            assert!(!inline.stacked_navigation && inline.compact && !inline.short);
             assert!(layout(compact - 0.5, SHORT_BELOW, english).compact);
             assert!(!layout(compact, SHORT_BELOW, english).compact);
             assert!(!layout(WIDE_FROM - 0.5, SHORT_BELOW, english).wide);

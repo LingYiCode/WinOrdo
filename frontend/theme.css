@@ -43,7 +43,7 @@
   --nav-compact-gap: 2px;
   --nav-label-gap: 7px;
   --nav-icon-size: 18px;
-  --nav-icon-padding-x: 8px;
+  --nav-stacked-padding-x: 8px;
   --nav-indicator-width: 32px;
   --nav-indicator-height: 3px;
   --page-gap: 12px;
@@ -55,8 +55,8 @@
   --page-padding-bottom: 12px;
 
   /* Window thresholds. English labels need more room. */
-  --nav-icons-below: 780px;
-  --nav-icons-below-en: 865px;
+  --nav-stacked-below: 780px;
+  --nav-stacked-below-en: 865px;
   --compact-below: 1000px;
   --compact-below-en: 1110px;
   --wide-from: 1150px;

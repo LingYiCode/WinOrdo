@@ -248,7 +248,7 @@ impl Shell {
                 .w_full()
                 .h(px(40.))
                 .mb(px(design::NAV_INDICATOR_HEIGHT))
-                .px(px(design::NAV_ICON_PADDING_X))
+                .px(px(design::NAV_STACKED_PADDING_X))
                 .items_center()
                 .gap(px(1.))
         } else {
@@ -537,13 +537,13 @@ mod tests {
             for page in NAV.into_iter().chain([Page::Settings]) {
                 let label = page.tab_label(en, layout.compact);
                 assert!(!label.is_empty());
-                let mut target = tab_target(layout.collapse_labels).child(label);
+                let mut target = tab_target(layout.stacked_navigation).child(label);
                 assert_eq!(target.style().flex_grow, Some(1.));
                 assert_eq!(target.style().flex_basis, Some(gpui::relative(0.).into()));
             }
         }
         for en in [false, true] {
-            let mut target = tab_target(design::layout(880., 590., en).collapse_labels);
+            let mut target = tab_target(design::layout(880., 590., en).stacked_navigation);
             assert_eq!(target.style().flex_shrink, Some(0.));
         }
     }

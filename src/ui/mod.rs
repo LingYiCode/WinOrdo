@@ -1055,7 +1055,7 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key))
             .child(self.header(window, cx))
-            .child(self.navigation(layout.collapse_labels, window, cx))
+            .child(self.navigation(layout.stacked_navigation, window, cx))
             .child(page)
             .when(!preview, |el| el.child(self.footer(cx)))
             .when(preview, |el| el.child(div().h(px(design::FOOTER_HEIGHT))))

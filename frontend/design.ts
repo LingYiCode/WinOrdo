@@ -15,12 +15,12 @@ const pixels = [
   "button-icon-size", "button-padding-x", "button-gap", "icon-button-width",
   "pill-height", "pill-gap", "pill-padding-x", "pill-dot-size",
   "title-bar-height", "search-height", "nav-height", "nav-gap", "nav-compact-gap", "nav-label-gap", "nav-icon-size",
-  "nav-icon-padding-x", "nav-indicator-width", "nav-indicator-height",
+  "nav-stacked-padding-x", "nav-indicator-width", "nav-indicator-height",
   "page-gap", "page-short-gap", "page-padding-x", "page-compact-padding-x",
   "page-padding-top", "page-short-padding-top", "page-padding-bottom", "slide-distance",
 ] as const;
 const breakpoints = [
-  "nav-icons-below", "nav-icons-below-en", "compact-below", "compact-below-en",
+  "nav-stacked-below", "nav-stacked-below-en", "compact-below", "compact-below-en",
   "wide-from", "short-below",
 ] as const;
 const timings = [
@@ -100,16 +100,16 @@ function dimensions(root: Block) {
   if (px["nav-icon-size"] > px["control-height"] ||
       px["nav-height"] < sumPx(px["control-height"], 2 * px["nav-indicator-height"], 1))
     throw new Error("Navigation content exceeds --control-height or --nav-height");
-  if (px["nav-indicator-width"] > sumPx(px["nav-icon-size"], 2 * px["nav-icon-padding-x"]))
-    throw new Error("The --nav-indicator-width exceeds an icon-only tab");
+  if (px["nav-indicator-width"] > sumPx(px["nav-icon-size"], 2 * px["nav-stacked-padding-x"]))
+    throw new Error("The --nav-indicator-width exceeds the padded icon width in stacked navigation");
   if (px["nav-compact-gap"] > px["nav-gap"] || px["page-short-gap"] > px["page-gap"] ||
       px["page-compact-padding-x"] > px["page-padding-x"] ||
       px["page-short-padding-top"] > px["page-padding-top"])
     throw new Error("Compact spacing exceeds regular spacing");
   for (const suffix of ["", "-en"] as const) {
     const compact = bounds[`compact-below${suffix}`];
-    if (bounds[`nav-icons-below${suffix}`] >= compact || compact >= bounds["wide-from"])
-      throw new Error(`Expected --nav-icons-below${suffix} < --compact-below${suffix} < --wide-from`);
+    if (bounds[`nav-stacked-below${suffix}`] >= compact || compact >= bounds["wide-from"])
+      throw new Error(`Expected --nav-stacked-below${suffix} < --compact-below${suffix} < --wide-from`);
   }
   return {
     ...px, ...bounds,
