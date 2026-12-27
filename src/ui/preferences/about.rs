@@ -40,6 +40,42 @@ fn available_label(state: &Updates, en: bool) -> Option<String> {
     })
 }
 
+fn release_lines(en: bool) -> impl Iterator<Item = &'static str> {
+    let notes = if en {
+        "Compare total CPU usage with service CPU usage to find out what slowed down your PC.
+
+## Investigate CPU usage
+- Open Services → Usage to compare total CPU, service CPU and the service working set. Filters affect only table totals. Shared processes count once.
+- Select CPU leaders to see the five busiest processes over about three seconds. Open a process to see its services, or press Esc to cancel sampling.
+- Drag across the chart to review average and peak service CPU alongside activity during that period. Process rankings require a manual sample.
+
+## Search and appearance
+- Service and task searches highlight matches and identify hidden fields such as accounts and startup commands.
+- Select an hour with failures in Overview to see activity during that hour.
+- In Settings, choose an accent color, list text size and density for light and dark themes. Reduce motion for page changes and the welcome tour."
+    } else {
+        include_str!(concat!(
+            "../../../docs/releases/v",
+            env!("CARGO_PKG_VERSION"),
+            ".md"
+        ))
+    };
+    notes
+        .lines()
+        .take_while(|line| !line.starts_with("## 安装"))
+        .filter(|line| !line.is_empty() && !line.starts_with("# "))
+}
+
+fn release_heading(index: usize, title: &'static str, color: Hsla) -> gpui::Stateful<Div> {
+    strong(title, 15., color)
+        .mt_2()
+        .id(("release-heading", index))
+        .role(Role::Heading)
+        // GPUI forwards this unchanged. AccessKit adds one for the Windows UIA level.
+        .aria_level(1)
+        .aria_label(title)
+}
+
 impl Shell {
     fn check_delay(&self) -> Option<Duration> {
         self.releases.settings.delay(
@@ -435,28 +471,42 @@ impl Shell {
             .map(reveal_on_focus)
     }
 
-    fn show_release_notes(&mut self) {
-        let contents = if self.en() {
-            concat!(
-                "• Compare total and service CPU. Select CPU leaders to sample the busiest processes.\n\n",
-                "• Search results explain where a term matched. Select a failed hour on the dashboard to review events.\n\n",
-                "• Adjust the accent, list text size, density and motion in Settings."
-            ).to_owned()
-        } else {
-            include_str!(concat!(
-                "../../../docs/releases/v",
-                env!("CARGO_PKG_VERSION"),
-                ".md"
-            ))
-            .lines()
-            .skip(2)
-            .take_while(|line| !line.starts_with("## 安装"))
-            .map(|line| line.trim_start_matches("## "))
-            .collect::<Vec<_>>()
-            .join("\n")
-        };
+    pub(in crate::ui) fn release_notes(&self) -> (String, Div) {
+        let c = self.c;
         let title = format!("{} · v{VERSION}", self.t("本版更新", "What's new"));
-        self.dialog = Some(Dialog::Info(title, contents));
+        let mut body = stack().gap_2().pr_2();
+        let mut lines = release_lines(self.en()).enumerate().peekable();
+        while let Some((index, value)) = lines.next() {
+            let Some(heading) = value.strip_prefix("## ") else {
+                body = body.child(text(value, design::BODY, c.text));
+                continue;
+            };
+            body = body.child(release_heading(index, heading, c.text));
+            let mut list = stack().id(("release-list", index)).role(Role::List).gap_2();
+            while let Some((id, item)) = lines.next_if(|(_, line)| line.starts_with("- ")) {
+                let item = item.trim_start_matches("- ");
+                list = list.child(
+                    line()
+                        .id(("release-item", id))
+                        .role(Role::ListItem)
+                        .aria_label(item)
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(5.))
+                                .flex_shrink_0()
+                                .mt(px(8.))
+                                .ml(px(3.))
+                                .rounded_full()
+                                .bg(c.accent),
+                        )
+                        .child(text(item, design::BODY, c.text).flex_1().min_w_0()),
+                );
+            }
+            body = body.child(list);
+        }
+        (title, body)
     }
 
     pub(super) fn about_pane(&self, cx: &Cx) -> Div {
@@ -494,7 +544,7 @@ impl Shell {
                     Some(I::FileClock),
                     Tone::Neutral,
                     cx,
-                    |s, _, _| s.show_release_notes(),
+                    |s, _, _| s.dialog = Some(Dialog::ReleaseNotes),
                 )
                 .role(Role::Button)
                 .aria_label(notes)
@@ -597,6 +647,36 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_keep_both_topics_without_installation_instructions() {
+        for en in [false, true] {
+            let mut lines = release_lines(en);
+            assert!(lines.next().unwrap().contains("CPU"));
+            let mut counts = Vec::new();
+            for line in lines {
+                if line.starts_with("## ") {
+                    counts.push(0);
+                } else {
+                    assert!(line.starts_with("- "), "{line}");
+                    *counts.last_mut().unwrap() += 1;
+                }
+            }
+            assert_eq!(counts, [3, 3]);
+        }
+    }
+
+    #[test]
+    fn release_headings_expose_their_text_and_level_to_accesskit() {
+        use gpui::{Element, accesskit::Node};
+
+        let heading = release_heading(1, "搜索与界面", gpui::rgb(0).into());
+        let mut node = Node::new(heading.a11y_role().unwrap());
+        heading.write_a11y_info(&mut node);
+        assert_eq!(node.role(), Role::Heading);
+        assert_eq!(node.level(), Some(1));
+        assert_eq!(node.label(), Some("搜索与界面"));
+    }
 
     #[test]
     fn failed_recheck_labels_the_available_version_as_previously_found() {

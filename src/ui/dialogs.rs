@@ -13,6 +13,7 @@ use winordo::{
 
 pub(super) enum Dialog {
     Info(String, String),
+    ReleaseNotes,
     CheckingCpu {
         seconds: u8,
         _task: gpui::Task<()>,
@@ -39,6 +40,7 @@ impl Dialog {
     fn reading_id(&self) -> Option<&'static str> {
         match self {
             Self::Info(..) => Some("info-scroll"),
+            Self::ReleaseNotes => Some("release-notes-scroll"),
             Self::Event(..) => Some("event-scroll"),
             Self::CpuRanking(_) => Some("ranking-scroll"),
             Self::Review { .. } => Some("review-scroll"),
@@ -815,6 +817,7 @@ impl Shell {
                 self.t("正在处理…", "Working…").into(),
                 text(self.t("请稍候", "Please wait"), 14., c.muted),
             ),
+            Dialog::ReleaseNotes => self.release_notes(),
             Dialog::Info(title, message) | Dialog::Event(title, message, _) => {
                 if let Dialog::Event(_, _, Some(t)) = dialog {
                     let target = t.clone();
@@ -923,7 +926,7 @@ impl Shell {
         if !self.busy {
             let cancel = if matches!(
                 dialog,
-                Dialog::Info(..) | Dialog::Event(..) | Dialog::CpuRanking(_)
+                Dialog::Info(..) | Dialog::ReleaseNotes | Dialog::Event(..) | Dialog::CpuRanking(_)
             ) {
                 self.t("关闭", "Close")
             } else if matches!(
@@ -947,7 +950,10 @@ impl Shell {
             // In a review, keep Back/Cancel away from the operation itself.
             buttons = if matches!(
                 dialog,
-                Dialog::Info(..) | Dialog::Event(_, _, None) | Dialog::CheckingCpu { .. }
+                Dialog::Info(..)
+                    | Dialog::ReleaseNotes
+                    | Dialog::Event(_, _, None)
+                    | Dialog::CheckingCpu { .. }
             ) {
                 buttons.child(cancel_button)
             } else {
@@ -971,6 +977,7 @@ impl Shell {
             Dialog::Import(..) => (I::Archive, c.violet, None),
             Dialog::Working | Dialog::Applying { .. } => (I::Clock, c.accent, None),
             Dialog::Info(..) => (I::Info, c.accent, None),
+            Dialog::ReleaseNotes => (I::FileClock, c.accent, None),
         };
         let heading = line()
             .flex_shrink_0()
@@ -1202,6 +1209,9 @@ mod tests {
             editor: None,
         };
         let message = Dialog::Info(String::new(), String::new());
+        let notes = Dialog::ReleaseNotes.reading_id();
+        assert!(notes.is_some());
+        assert_ne!(notes, message.reading_id());
         assert!(review.reading_id().is_some());
         assert!(message.reading_id().is_some());
         assert_ne!(review.reading_id(), message.reading_id());
